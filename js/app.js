@@ -31,6 +31,9 @@ let wakeLockSentinel = null;
 // Google Maps объекты
 let gmap = null;
 let geocoder = null;
+let autocompleteService = null;
+let placesService = null;
+let autocompleteTimer = null;
 let trafficLayer = null;
 let isTrafficOn = false;
 let isHybrid = false;
@@ -170,6 +173,10 @@ function createGoogleMapInstance() {
   });
 
   geocoder = new google.maps.Geocoder();
+  if (google.maps.places) {
+    autocompleteService = new google.maps.places.AutocompleteService();
+    placesService = new google.maps.places.PlacesService(gmap);
+  }
   trafficLayer = new google.maps.TrafficLayer();
   sharedInfoWindow = new google.maps.InfoWindow();
 
@@ -1053,6 +1060,100 @@ function renderAdminLiveMonitor() {
 }
 
 // --- 10. ГЕОКОДИРОВАНИЕ И ПОСТРОЕНИЕ МАРШРУТА С КОНЕЧНОЙ ТОЧКОЙ ---
+// Живой автокомплит при вводе адреса (приоритет Киев -> Киевская область)
+window.handleAddressAutocomplete = function(rawVal) {
+  const sugBox = document.getElementById('geo-suggestions');
+  const statusEl = document.getElementById('ord-coords-status');
+
+  // Сбрасываем старые координаты при редактировании текста
+  document.getElementById('ord-lat').value = '';
+  document.getElementById('ord-lng').value = '';
+
+  const query = (rawVal || '').trim();
+  if (autocompleteTimer) clearTimeout(autocompleteTimer);
+
+  if (query.length < 3) {
+    sugBox.classList.remove('open');
+    sugBox.innerHTML = '';
+    statusEl.textContent = 'Введи минимум 3 буквы улицы или нажми 📍 на карте';
+    return;
+  }
+
+  // Если вставлены готовые координаты
+  const coordMatch = query.match(/(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/);
+  if (coordMatch) {
+    window.selectGeoCandidate(parseFloat(coordMatch[1]), parseFloat(coordMatch[2]), query);
+    return;
+  }
+
+  autocompleteTimer = setTimeout(() => {
+    if (!autocompleteService) return;
+
+    const kyivCenter = new google.maps.LatLng(50.4501, 30.5234);
+
+    autocompleteService.getPlacePredictions({
+      input: query,
+      componentRestrictions: { country: 'ua' },
+      locationBias: { center: kyivCenter, radius: 45000 }, // Приоритет 45 км от центра Киева
+      language: 'uk'
+    }, (predictions, status) => {
+      if (status !== google.maps.places.PlacesServiceStatus.OK || !predictions || predictions.length === 0) {
+        sugBox.classList.remove('open');
+        return;
+      }
+
+      // Сортируем: сначала результаты в самом Киеве, затем Киевская область, затем остальные
+      const sorted = [...predictions].sort((a, b) => {
+        const textA = a.description.toLowerCase();
+        const textB = b.description.toLowerCase();
+        const isKyivA = textA.includes('київ,') || textA.includes('киев,') ? 0 : (textA.includes('київська') || textA.includes('киевская') ? 1 : 2);
+        const isKyivB = textB.includes('київ,') || textB.includes('киев,') ? 0 : (textB.includes('київська') || textB.includes('киевская') ? 1 : 2);
+        return isKyivA - isKyivB;
+      }).slice(0, 6);
+
+      sugBox.innerHTML = sorted.map(p => {
+        const main = p.structured_formatting?.main_text || p.description;
+        const secondary = p.structured_formatting?.secondary_text || '';
+        const safePlaceId = p.place_id.replace(/'/g, "\\'");
+        const safeDesc = p.description.replace(', Україна', '').replace(', Украина', '').replace(/'/g, "\\'");
+        return `
+          <div class="geo-sug-item" onclick="window.selectPlacePrediction('${safePlaceId}', '${safeDesc}')">
+            <div style="font-weight:600; color:#111827;">${main}</div>
+            ${secondary ? `<div style="font-size:11px; color:#6b7280; margin-top:2px;">${secondary.replace(', Україна', '')}</div>` : ''}
+          </div>
+        `;
+      }).join('');
+      sugBox.classList.add('open');
+    });
+  }, 300);
+};
+
+window.selectPlacePrediction = function(placeId, fallbackLabel) {
+  const sugBox = document.getElementById('geo-suggestions');
+  const statusEl = document.getElementById('ord-coords-status');
+  sugBox.classList.remove('open');
+  statusEl.textContent = 'Получаю точные координаты...';
+
+  if (placesService) {
+    placesService.getDetails({
+      placeId,
+      fields: ['geometry', 'formatted_address', 'name']
+    }, (place, status) => {
+      if (status === google.maps.places.PlacesServiceStatus.OK && place?.geometry?.location) {
+        const lat = place.geometry.location.lat();
+        const lng = place.geometry.location.lng();
+        const cleanAddr = (place.formatted_address || fallbackLabel).replace(', Україна', '').replace(', Украина', '');
+        window.selectGeoCandidate(lat, lng, cleanAddr);
+      } else {
+        document.getElementById('ord-address').value = fallbackLabel;
+        window.geocodeClientAddress(true);
+      }
+    });
+  } else {
+    document.getElementById('ord-address').value = fallbackLabel;
+    window.geocodeClientAddress(true);
+  }
+};
 window.selectGeoCandidate = function(lat, lng, fullLabel) {
   document.getElementById('ord-lat').value = lat.toFixed(6);
   document.getElementById('ord-lng').value = lng.toFixed(6);
