@@ -568,8 +568,8 @@ function buildDriverPopupHtml(driver) {
   drawDriverRadiusAndHighlights(driver, nearbyRadiusKm, list, nextTarget);
 
   const targetBlock = nextTarget
-    ? `<div style="font-size:11px; color:#059669; background:#10b98115; padding:4px 7px; border-radius:6px; margin-top:5px;">🎯 Следующая точка: <b>${nextTarget.title}</b></div>`
-    : `<div style="font-size:11px; color:#6b7280; margin-top:4px;">Активных точек маршрута пока нет — показаны все базы рядом</div>`;
+    ? `<div style="font-size:11px; color:#059669 !important; background:#10b98115; padding:4px 7px; border-radius:6px; margin-top:5px;">🎯 Следующая точка: <b style="color:#059669 !important;">${nextTarget.title}</b></div>`
+    : `<div style="font-size:11px; color:#6b7280 !important; margin-top:4px;">Активных точек маршрута пока нет — показаны все базы рядом</div>`;
 
   const listHtml = list.length > 0
     ? list.map(w => {
@@ -579,29 +579,29 @@ function buildDriverPopupHtml(driver) {
         return `
           <div style="padding:6px 0; border-bottom:1px solid #e5e7eb; display:flex; justify-content:space-between; align-items:center; gap:6px;">
             <div style="flex:1; min-width:0;">
-              <div style="font-weight:600; font-size:12px; color:#111827; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">🏭 ${w.name}</div>
-              <div style="font-size:11px; color:#4b5563;">${w.distFromDriver.toFixed(1)} км • <span style="color:#d97706; font-weight:600;">${detourText}</span></div>
+              <div style="font-weight:600; font-size:12px; color:#111827 !important; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">🏭 ${w.name}</div>
+              <div style="font-size:11px; color:#4b5563 !important;">${w.distFromDriver.toFixed(1)} км • <span style="color:#d97706 !important; font-weight:600;">${detourText}</span></div>
             </div>
-            <button type="button" onclick="window.createOrderFromEnRouteWarehouse(${w.id})" style="padding:4px 7px; border:none; border-radius:6px; background:#2563eb; color:#fff; font-size:11px; font-weight:600; cursor:pointer; white-space:nowrap;">+ Заказ</button>
+            <button type="button" onclick="window.createOrderFromEnRouteWarehouse(${w.id})" style="padding:4px 7px; border:none; border-radius:6px; background:#2563eb; color:#fff !important; font-size:11px; font-weight:600; cursor:pointer; white-space:nowrap;">+ Заказ</button>
           </div>
         `;
       }).join('')
-    : `<div style="font-size:12px; color:#6b7280; padding:8px 0;">В радиусе ${nearbyRadiusKm} км по пути складов нет. Попробуй переключить на 10 км.</div>`;
+    : `<div style="font-size:12px; color:#6b7280 !important; padding:8px 0;">В радиусе ${nearbyRadiusKm} км по пути складов нет. Попробуй переключить на 10 км.</div>`;
 
   return `
-    <div style="color:#111827; font-size:13px; width:265px; max-width:78vw;">
+    <div style="color:#111827 !important; font-size:13px; width:265px; max-width:78vw;">
       <div style="display:flex; justify-content:space-between; align-items:center;">
-        <b>🚚 ${driver.driver_name}</b>
-        <span style="font-size:11px; color:#059669; font-weight:600;">${driver.speed || 0} км/ч</span>
+        <b style="color:#111827 !important;">🚚 ${driver.driver_name}</b>
+        <span style="font-size:11px; color:#059669 !important; font-weight:600;">${driver.speed || 0} км/ч</span>
       </div>
-      <div style="font-size:11px; color:#6b7280;">Обновлено в ${updatedTime}</div>
+      <div style="font-size:11px; color:#6b7280 !important;">Обновлено в ${updatedTime}</div>
       ${targetBlock}
 
       <div style="display:flex; justify-content:space-between; align-items:center; margin-top:8px; padding-top:6px; border-top:1px solid #e5e7eb;">
-        <span style="font-size:11px; font-weight:700; color:#374151;">Склады по пути (${list.length}):</span>
+        <span style="font-size:11px; font-weight:700; color:#374151 !important;">Склады по пути (${list.length}):</span>
         <div style="display:flex; gap:4px;">
-          <button type="button" onclick="window.setDriverSearchRadius(${driver.driver_id}, 5)" style="padding:2px 7px; border-radius:5px; border:1px solid #2563eb; font-size:11px; font-weight:600; cursor:pointer; background:${nearbyRadiusKm === 5 ? '#2563eb' : '#fff'}; color:${nearbyRadiusKm === 5 ? '#fff' : '#2563eb'};">5 км</button>
-          <button type="button" onclick="window.setDriverSearchRadius(${driver.driver_id}, 10)" style="padding:2px 7px; border-radius:5px; border:1px solid #2563eb; font-size:11px; font-weight:600; cursor:pointer; background:${nearbyRadiusKm === 10 ? '#2563eb' : '#fff'}; color:${nearbyRadiusKm === 10 ? '#fff' : '#2563eb'};">10 км</button>
+          <button type="button" onclick="window.setDriverSearchRadius(${driver.driver_id}, 5)" style="padding:2px 7px; border-radius:5px; border:1px solid #2563eb; font-size:11px; font-weight:600; cursor:pointer; background:${nearbyRadiusKm === 5 ? '#2563eb' : '#fff'}; color:${nearbyRadiusKm === 5 ? '#fff' : '#2563eb'} !important;">5 км</button>
+          <button type="button" onclick="window.setDriverSearchRadius(${driver.driver_id}, 10)" style="padding:2px 7px; border-radius:5px; border:1px solid #2563eb; font-size:11px; font-weight:600; cursor:pointer; background:${nearbyRadiusKm === 10 ? '#2563eb' : '#fff'}; color:${nearbyRadiusKm === 10 ? '#fff' : '#2563eb'} !important;">10 км</button>
         </div>
       </div>
 
@@ -867,12 +867,13 @@ function renderWarehousesOnMap() {
       }
     });
 
+    const safeWhPhone = normalizeUaPhone(w.phone).replace(/'/g, "\\'");
     const popupHtml = `
-      <div style="color:#111; font-size:13px; max-width:220px;">
-        <b>🏭 ${w.name}</b><br>
-        ${w.note ? `<span style="color:#d97706;">🔑 ${w.note}</span><br>` : ''}
-        ${w.phone ? `<div style="margin-top:4px;">📞 <span style="user-select:all;-webkit-user-select:all;font-weight:600;">${w.phone}</span></div>` : ''}
-        <button type="button" onclick="window.openExternalNav(${w.lat}, ${w.lng})" style="margin-top:6px;padding:4px 8px;border:none;border-radius:6px;background:#2563eb;color:#fff;font-weight:600;cursor:pointer;">🧭 Поехать</button>
+      <div style="color:#111827 !important; font-size:13px; max-width:235px; line-height:1.35;">
+        <div style="font-weight:700; color:#111827 !important;">🏭 ${w.name}</div>
+        ${w.note ? `<div style="color:#b45309 !important; font-weight:600; margin-top:3px;">🔑 ${w.note}</div>` : ''}
+        ${w.phone ? `<div style="margin-top:4px; color:#111827 !important;">📞 <span style="user-select:all;-webkit-user-select:all;font-weight:600;color:#111827 !important;">${w.phone}</span> ${safeWhPhone ? `<button type="button" onclick="window.openTelegramChat('${safeWhPhone}')" style="margin-left:4px;padding:2px 6px;border:none;border-radius:5px;background:#0ea5e9;color:#fff !important;font-size:11px;cursor:pointer;">✈️</button>` : ''}</div>` : ''}
+        <button type="button" onclick="window.openExternalNav(${w.lat}, ${w.lng})" style="margin-top:7px;padding:5px 9px;border:none;border-radius:6px;background:#2563eb;color:#fff !important;font-size:12px;font-weight:600;cursor:pointer;">🧭 Поехать</button>
       </div>
     `;
     marker.addListener('click', () => {
@@ -1493,9 +1494,10 @@ window.geocodeClientAddress = function(autoSelectFirst = false) {
           document.getElementById('ord-lat').value = parsed[0].lat.toFixed(6);
           document.getElementById('ord-lng').value = parsed[0].lng.toFixed(6);
           statusEl.innerHTML = `<span style="color:#059669;font-weight:600;">✅ Выбран 1-й вариант (или уточни ниже):</span>`;
+          sugBox.style.cssText = 'background:#1e293b !important; border:1px solid #334155 !important; border-radius:10px; overflow:hidden; margin-top:6px;';
           sugBox.innerHTML = parsed.map(item => {
             const safeTitle = item.title.replace(/'/g, "\\'");
-            return `<div class="geo-sug-item" onclick="window.selectGeoCandidate(${item.lat}, ${item.lng}, '${safeTitle}')"><b>${item.title}</b></div>`;
+            return `<div class="geo-sug-item" style="background:#1e293b !important; padding:10px 12px; border-bottom:1px solid #334155; cursor:pointer; color:#ffffff !important; font-size:13px;" onclick="window.selectGeoCandidate(${item.lat}, ${item.lng}, '${safeTitle}')"><b>${item.title}</b></div>`;
           }).join('');
           sugBox.classList.add('open');
           return resolve(true);
@@ -1748,7 +1750,7 @@ async function drawRouteOnMapAndList(startPos, steps, fitMap = true) {
       zIndex: 500
     });
     startMarker.addListener('click', () => {
-      sharedInfoWindow.setContent(`<b>Старт:</b> ${startPos.label}`);
+      sharedInfoWindow.setContent(`<div style="color:#111827 !important; font-size:13px;"><b>Старт:</b> ${startPos.label}</div>`);
       sharedInfoWindow.open(gmap, startMarker);
     });
     gRouteOverlays.push(startMarker);
@@ -1778,7 +1780,21 @@ async function drawRouteOnMapAndList(startPos, steps, fitMap = true) {
       });
       m.addListener('click', () => {
         clearHighlightOverlays();
-        sharedInfoWindow.setContent(`<b>${idx + 1}. ${st.title}</b><br>${st.subtitle}`);
+        const normPhone = normalizeUaPhone(st.phone);
+        const safePhone = normPhone.replace(/'/g, "\\'");
+        const extraNote = st.note ? `<div style="margin-top:4px; color:#b45309 !important; font-weight:600;">🔑 ${st.note}</div>` : '';
+        const phoneBlock = normPhone
+          ? `<div style="margin-top:4px; color:#111827 !important;">📞 <b style="color:#111827 !important;">${normPhone}</b> <button type="button" onclick="window.openTelegramChat('${safePhone}')" style="margin-left:4px; padding:2px 6px; border:none; border-radius:5px; background:#0ea5e9; color:#fff !important; font-size:11px; cursor:pointer;">✈️ Чат</button></div>`
+          : '';
+        sharedInfoWindow.setContent(`
+          <div style="color:#111827 !important; font-size:13px; max-width:240px; line-height:1.35;">
+            <div style="font-weight:700; color:#111827 !important;">${idx + 1}. ${st.title}</div>
+            <div style="color:#374151 !important; margin-top:3px;">${st.subtitle}</div>
+            ${extraNote}
+            ${phoneBlock}
+            <button type="button" onclick="window.openExternalNav(${st.lat}, ${st.lng})" style="margin-top:7px; padding:5px 9px; border:none; border-radius:6px; background:#2563eb; color:#fff !important; font-size:12px; font-weight:600; cursor:pointer;">🧭 В навигатор</button>
+          </div>
+        `);
         sharedInfoWindow.open(gmap, m);
       });
       gRouteOverlays.push(m);
