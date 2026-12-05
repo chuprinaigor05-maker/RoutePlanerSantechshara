@@ -13,15 +13,12 @@ let warehouses = [];
 let orders = [];
 let driverLocations = [];
 let selectedWhForOrder = new Set();
-let currentTaskMode = 'delivery';
 let builtRouteSteps = [];
 let activeRouteStart = null;
 let activeRouteStats = "";
 let activeRouteDate = null;
 let pickTarget = null;
 let nearbyRadiusKm = 10;
-
-const PICKUP_MARKER = '__WAREHOUSE_PICKUP__';
 
 // Трекинг геопозиции водителя
 let isGpsTracking = false;
@@ -34,9 +31,6 @@ let wakeLockSentinel = null;
 // Google Maps объекты
 let gmap = null;
 let geocoder = null;
-let autocompleteService = null;
-let placesService = null;
-let autocompleteTimer = null;
 let trafficLayer = null;
 let isTrafficOn = false;
 let isHybrid = false;
@@ -50,10 +44,6 @@ const todayStr = new Date().toISOString().split('T')[0];
 
 function canManageWarehouses() {
   return currentUser && currentUser.role === 'admin';
-}
-
-function isPickupOnlyTask(orderObj) {
-  return orderObj && (orderObj.address === PICKUP_MARKER || (orderObj.address && orderObj.address.startsWith('📦 Забор со склада')));
 }
 
 async function sbRest(path, options = {}) {
@@ -121,9 +111,10 @@ async function initAuthAndData() {
     }
     const listEl = document.getElementById('orders-list');
     if (listEl) {
-      listEl.innerHTML = `<div style="padding:12px; background:#fef2f2; color:#dc2626; border:1px solid #fecaca; border-radius:8px; font-size:12px;"><b>Детали ошибки:</b> ${err.message}</div>`;
+      listEl.innerHTML = `<div style="padding:12px; background:#fef2f2; color:#dc2626; border:1px solid #fecaca; border-radius:8px; font-size:12px;"><b>Ошибка БД:</b> ${err.message}</div>`;
     }
   }
+}
 
 function applyRoleUI() {
   if (!currentUser) return;
@@ -182,10 +173,6 @@ function createGoogleMapInstance() {
   });
 
   geocoder = new google.maps.Geocoder();
-  if (google.maps.places) {
-    autocompleteService = new google.maps.places.AutocompleteService();
-    placesService = new google.maps.places.PlacesService(gmap);
-  }
   trafficLayer = new google.maps.TrafficLayer();
   sharedInfoWindow = new google.maps.InfoWindow();
 
@@ -277,7 +264,7 @@ async function syncRouteToCloud() {
       });
     }
   } catch (err) {
-    console.warn('Ошибка синхронизации маршрута:', err);
+    console.warn('Не удалось синхронизировать маршрут:', err);
   }
 }
 
@@ -318,12 +305,12 @@ function getNextTargetForDriver(driverLat, driverLng) {
     return { lat: nextStep.lat, lng: nextStep.lng, title: nextStep.title };
   }
 
-  const activeDeliveries = orders.filter(o => o.status !== 'delivered' && !isPickupOnlyTask(o));
-  if (activeDeliveries.length === 0) return null;
+  const activeOrders = orders.filter(o => o.status !== 'delivered');
+  if (activeOrders.length === 0) return null;
 
   let nearest = null;
   let minDist = Infinity;
-  activeDeliveries.forEach(o => {
+  activeOrders.forEach(o => {
     const d = haversineDist(driverLat, driverLng, o.lat, o.lng);
     if (d < minDist) {
       minDist = d;
@@ -480,7 +467,6 @@ window.setDriverSearchRadius = function(driverId, radiusKm) {
 };
 
 window.createOrderFromEnRouteWarehouse = function(warehouseId) {
-  window.setTaskMode('delivery');
   selectedWhForOrder.clear();
   selectedWhForOrder.add(Number(warehouseId));
   sharedInfoWindow.close();
@@ -871,67 +857,33 @@ window.deleteWarehouse = async function(id) {
   }
 };
 
-// --- 8. ПЕРЕКЛЮЧЕНИЕ РЕЖИМА ЗАДАЧИ И РАБОТА С ЗАКАЗАМИ В SUPABASE ---
-window.setTaskMode = function(mode) {
-  currentTaskMode = mode === 'pickup' ? 'pickup' : 'delivery';
-  const delBtn = document.getElementById('mode-delivery-btn');
-  const pickBtn = document.getElementById('mode-pickup-btn');
-  const addrGroup = document.getElementById('client-address-group');
-  const noteLabel = document.getElementById('ord-note-label');
-  const noteInput = document.getElementById('ord-note');
-  const whLabel = document.getElementById('ord-wh-label');
-  const submitBtn = document.getElementById('add-order-submit-btn');
-
-  if (currentTaskMode === 'pickup') {
-    delBtn.className = 'btn btn-outline';
-    pickBtn.className = 'btn btn-primary';
-    addrGroup.style.display = 'none';
-    noteLabel.textContent = 'Примечание (на какой заказ / накладная № / куда везти)';
-    noteInput.placeholder = 'Например: На завтра для Ирпеня, накл. №541';
-    whLabel.textContent = 'Выберите склады поставщиков для забора:';
-    submitBtn.textContent = 'Добавить забор со склада в маршрут';
-  } else {
-    delBtn.className = 'btn btn-primary';
-    pickBtn.className = 'btn btn-outline';
-    addrGroup.style.display = 'block';
-    noteLabel.textContent = 'Комментарий / № заказа / телефон клиента';
-    noteInput.placeholder = 'Заказ №4521, 067..., этаж, код домофона';
-    whLabel.textContent = 'С каких складов нужно собрать товар?';
-    submitBtn.textContent = 'Добавить заказ в базу';
-  }
-};
-
+// --- 8. РАБОТА С ЗАКАЗАМИ В SUPABASE ---
 async function loadOrders() {
   const data = await sbRest(`orders?delivery_date=eq.${todayStr}&select=*&order=created_at.asc`);
   orders = data || [];
-  document.getElementById('orders-count').textContent = `Задач: ${orders.length}`;
+  document.getElementById('orders-count').textContent = `Заказов: ${orders.length}`;
   document.getElementById('ord-list-count').textContent = orders.length;
   document.getElementById('clear-orders-btn').style.display = orders.length > 0 ? 'inline-flex' : 'none';
   document.getElementById('build-route-block').style.display = orders.length > 0 ? 'block' : 'none';
 
   const listEl = document.getElementById('orders-list');
   if (orders.length === 0) {
-    listEl.innerHTML = '<div style="text-align:center; color:#888; font-size:13px; padding:16px;">Задач на сегодня пока нет. Добавь заказ или забор со склада выше.</div>';
+    listEl.innerHTML = '<div style="text-align:center; color:#888; font-size:13px; padding:16px;">Заказов на сегодня пока нет. Добавь первый выше.</div>';
     return;
   }
 
   listEl.innerHTML = orders.map((o, idx) => {
-    const whObjects = (o.warehouse_ids || [])
-      .map(whId => warehouses.find(w => Number(w.id) === Number(whId)))
-      .filter(Boolean);
+    const whTags = (o.warehouse_ids || []).map(whId => {
+      const wh = warehouses.find(w => Number(w.id) === Number(whId));
+      return wh ? `<span class="order-wh-tag">🏭 ${wh.name}</span>` : '';
+    }).join('');
 
-    const whTags = whObjects.map(wh => `<span class="order-wh-tag">🏭 ${wh.name}</span>`).join('');
-    const isPickup = isPickupOnlyTask(o);
     const isDelivered = o.status === 'delivered';
-
-    const titleText = isPickup
-      ? `📦 Забор со склада (на завтра)${whObjects.length === 1 ? `: ${whObjects[0].name}` : ''}`
-      : o.address;
 
     return `
       <div class="order-item ${isDelivered ? 'delivered' : ''}">
         <div class="order-top">
-          <div class="order-title">${idx + 1}. ${titleText}</div>
+          <div class="order-title">${idx + 1}. ${o.address}</div>
           <div style="display:flex; gap:4px;">
             <button type="button" class="wh-btn ${isDelivered ? 'wh-btn-edit' : 'wh-btn-map'}" style="padding:4px 8px;" onclick="window.toggleOrderDelivered(${o.id}, '${o.status}')">${isDelivered ? '↩️' : '✅'}</button>
             <button type="button" class="wh-btn wh-btn-del" style="padding:4px 8px;" onclick="window.deleteOrder(${o.id})">✕</button>
@@ -947,42 +899,8 @@ async function loadOrders() {
 }
 
 window.addOrder = async function() {
-  const note = document.getElementById('ord-note').value.trim();
-
-  if (currentTaskMode === 'pickup') {
-    if (selectedWhForOrder.size === 0) {
-      alert('Выбери хотя бы один склад из списка выше!');
-      return;
-    }
-
-    const firstWhId = Array.from(selectedWhForOrder)[0];
-    const firstWh = warehouses.find(w => Number(w.id) === Number(firstWhId));
-
-    await sbRest('orders', {
-      method: 'POST',
-      body: JSON.stringify([{
-        delivery_date: todayStr,
-        address: PICKUP_MARKER,
-        lat: firstWh ? firstWh.lat : CONFIG.DEFAULT_START.lat,
-        lng: firstWh ? firstWh.lng : CONFIG.DEFAULT_START.lng,
-        note: note || 'Забор товара на другой день',
-        warehouse_ids: Array.from(selectedWhForOrder),
-        status: 'new',
-        created_by: currentUser?.telegram_id || null
-      }])
-    });
-
-    document.getElementById('ord-note').value = '';
-    document.getElementById('ord-wh-filter').value = '';
-    selectedWhForOrder.clear();
-
-    if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
-    window.renderOrderWarehouseChips();
-    await loadOrders();
-    return;
-  }
-
   const address = document.getElementById('ord-address').value.trim();
+  const note = document.getElementById('ord-note').value.trim();
   let lat = parseFloat(document.getElementById('ord-lat').value);
   let lng = parseFloat(document.getElementById('ord-lng').value);
 
@@ -1023,7 +941,7 @@ window.addOrder = async function() {
   document.getElementById('ord-lng').value = '';
   document.getElementById('ord-wh-filter').value = '';
   document.getElementById('geo-suggestions').classList.remove('open');
-  document.getElementById('ord-coords-status').textContent = 'Введи минимум 3 буквы улицы или нажми 📍 на карте';
+  document.getElementById('ord-coords-status').textContent = 'Укажи адрес и нажми «Найти» или отметь точкой 📍 на карте';
   selectedWhForOrder.clear();
 
   if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
@@ -1046,7 +964,7 @@ window.deleteOrder = async function(id) {
 };
 
 window.clearAllOrders = async function() {
-  if (!confirm('Удалить все задачи за сегодня и очистить маршрут?')) return;
+  if (!confirm('Удалить все заказы за сегодня и очистить маршрут?')) return;
   await sbRest(`orders?delivery_date=eq.${todayStr}`, { method: 'DELETE' });
   builtRouteSteps = [];
   activeRouteStart = null;
@@ -1135,111 +1053,7 @@ function renderAdminLiveMonitor() {
   }).join('');
 }
 
-// --- 10. ЖИВОЙ АВТОКОМПЛИТ АДРЕСОВ И ПОСТРОЕНИЕ МАРШРУТА ---
-window.handleAddressAutocomplete = function(rawVal) {
-  const sugBox = document.getElementById('geo-suggestions');
-  const statusEl = document.getElementById('ord-coords-status');
-
-  document.getElementById('ord-lat').value = '';
-  document.getElementById('ord-lng').value = '';
-
-  const query = (rawVal || '').trim();
-  if (autocompleteTimer) clearTimeout(autocompleteTimer);
-
-  if (query.length < 3) {
-    sugBox.classList.remove('open');
-    sugBox.innerHTML = '';
-    statusEl.textContent = 'Введи минимум 3 буквы улицы или нажми 📍 на карте';
-    return;
-  }
-
-  const coordMatch = query.match(/(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/);
-  if (coordMatch) {
-    window.selectGeoCandidate(parseFloat(coordMatch[1]), parseFloat(coordMatch[2]), query);
-    return;
-  }
-
-  autocompleteTimer = setTimeout(() => {
-    if (!autocompleteService && window.google && window.google.maps && window.google.maps.places) {
-      autocompleteService = new google.maps.places.AutocompleteService();
-      if (gmap && !placesService) {
-        placesService = new google.maps.places.PlacesService(gmap);
-      }
-    }
-
-    if (!autocompleteService) {
-      statusEl.innerHTML = '<span style="color:#d97706;">⚠️ Библиотека Places не загружена — нажми «🔍 Найти»</span>';
-      return;
-    }
-
-    const kyivCenter = new google.maps.LatLng(50.4501, 30.5234);
-
-    autocompleteService.getPlacePredictions({
-      input: query,
-      componentRestrictions: { country: 'ua' },
-      locationBias: { center: kyivCenter, radius: 45000 },
-      language: 'uk'
-    }, (predictions, status) => {
-      if (status !== google.maps.places.PlacesServiceStatus.OK || !predictions || predictions.length === 0) {
-        sugBox.classList.remove('open');
-        if (status !== 'ZERO_RESULTS') {
-          statusEl.innerHTML = `<span style="color:#dc2626;">⚠️ Places API: ${status} (нажми «🔍 Найти»)</span>`;
-        }
-        return;
-      }
-
-      const sorted = [...predictions].sort((a, b) => {
-        const textA = a.description.toLowerCase();
-        const textB = b.description.toLowerCase();
-        const isKyivA = textA.includes('київ,') || textA.includes('киев,') ? 0 : (textA.includes('київська') || textA.includes('киевская') ? 1 : 2);
-        const isKyivB = textB.includes('київ,') || textB.includes('киев,') ? 0 : (textB.includes('київська') || textB.includes('киевская') ? 1 : 2);
-        return isKyivA - isKyivB;
-      }).slice(0, 6);
-
-      sugBox.innerHTML = sorted.map(p => {
-        const main = (p.structured_formatting && p.structured_formatting.main_text) ? p.structured_formatting.main_text : p.description;
-        const secondary = (p.structured_formatting && p.structured_formatting.secondary_text) ? p.structured_formatting.secondary_text : '';
-        const safePlaceId = p.place_id.replace(/'/g, "\\'");
-        const safeDesc = p.description.replace(', Україна', '').replace(', Украина', '').replace(/'/g, "\\'");
-        return `
-          <div class="geo-sug-item" onclick="window.selectPlacePrediction('${safePlaceId}', '${safeDesc}')">
-            <div style="font-weight:600; color:#111827;">${main}</div>
-            ${secondary ? `<div style="font-size:11px; color:#6b7280; margin-top:2px;">${secondary.replace(', Україна', '')}</div>` : ''}
-          </div>
-        `;
-      }).join('');
-      sugBox.classList.add('open');
-    });
-  }, 300);
-};
-
-window.selectPlacePrediction = function(placeId, fallbackLabel) {
-  const sugBox = document.getElementById('geo-suggestions');
-  const statusEl = document.getElementById('ord-coords-status');
-  sugBox.classList.remove('open');
-  statusEl.textContent = 'Получаю точные координаты...';
-
-  if (placesService) {
-    placesService.getDetails({
-      placeId,
-      fields: ['geometry', 'formatted_address', 'name']
-    }, (place, status) => {
-      if (status === google.maps.places.PlacesServiceStatus.OK && place && place.geometry && place.geometry.location) {
-        const lat = place.geometry.location.lat();
-        const lng = place.geometry.location.lng();
-        const cleanAddr = (place.formatted_address || fallbackLabel).replace(', Україна', '').replace(', Украина', '');
-        window.selectGeoCandidate(lat, lng, cleanAddr);
-      } else {
-        document.getElementById('ord-address').value = fallbackLabel;
-        window.geocodeClientAddress(true);
-      }
-    });
-  } else {
-    document.getElementById('ord-address').value = fallbackLabel;
-    window.geocodeClientAddress(true);
-  }
-};
-
+// --- 10. ГЕОКОДИРОВАНИЕ И ПОСТРОЕНИЕ МАРШРУТА С КОНЕЧНОЙ ТОЧКОЙ ---
 window.selectGeoCandidate = function(lat, lng, fullLabel) {
   document.getElementById('ord-lat').value = lat.toFixed(6);
   document.getElementById('ord-lng').value = lng.toFixed(6);
@@ -1289,7 +1103,7 @@ window.geocodeClientAddress = function(autoSelectFirst = false) {
       address: query,
       bounds: kyivBounds,
       componentRestrictions: { country: 'UA' },
-      language: 'uk'
+      language: 'ru'
     }, function(results, status) {
       btn.disabled = false;
       btn.textContent = '🔍 Найти';
@@ -1378,43 +1192,6 @@ function getStartCoordinates() {
   });
 }
 
-function getCurrentGpsPositionWithFallback() {
-  return new Promise((resolve) => {
-    if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          lastKnownCoords = pos.coords;
-          resolve({
-            lat: pos.coords.latitude,
-            lng: pos.coords.longitude,
-            label: 'Текущая позиция (GPS)'
-          });
-        },
-        () => {
-          if (lastKnownCoords) {
-            resolve({
-              lat: lastKnownCoords.latitude,
-              lng: lastKnownCoords.longitude,
-              label: 'Последняя точка GPS'
-            });
-          } else {
-            resolve(activeRouteStart || CONFIG.DEFAULT_START);
-          }
-        },
-        { enableHighAccuracy: true, maximumAge: 5000, timeout: 6000 }
-      );
-    } else if (lastKnownCoords) {
-      resolve({
-        lat: lastKnownCoords.latitude,
-        lng: lastKnownCoords.longitude,
-        label: 'Последняя точка GPS'
-      });
-    } else {
-      resolve(activeRouteStart || CONFIG.DEFAULT_START);
-    }
-  });
-}
-
 function getSelectedEndPoint() {
   const val = document.getElementById('end-point-select')?.value || 'none';
   if (val === 'home' && CONFIG.END_POINTS && CONFIG.END_POINTS.home) return CONFIG.END_POINTS.home;
@@ -1422,152 +1199,10 @@ function getSelectedEndPoint() {
   return null;
 }
 
-// Общий генератор оптимальных шагов от любой стартовой точки с учетом уже посещенных складов
-function computeRouteStepsFromPoint(startPos, activeTasks, preVisitedWhIds, endPoint) {
-  const requiredWarehouseIds = new Set();
-  activeTasks.forEach(o => (o.warehouse_ids || []).forEach(id => {
-    const numId = Number(id);
-    if (!preVisitedWhIds.has(numId)) {
-      requiredWarehouseIds.add(numId);
-    }
-  });
-
-  const pendingWarehouses = Array.from(requiredWarehouseIds)
-    .map(id => warehouses.find(w => Number(w.id) === id))
-    .filter(Boolean);
-
-  const visitedWhIds = new Set(preVisitedWhIds);
-
-  const pendingOrders = activeTasks
-    .map((o, i) => ({ ...o, orderNum: i + 1 }))
-    .filter(o => !isPickupOnlyTask(o));
-
-  const pickupTasksByWh = new Map();
-  activeTasks.forEach(o => {
-    if (isPickupOnlyTask(o)) {
-      (o.warehouse_ids || []).forEach(whId => {
-        const numWh = Number(whId);
-        if (!pickupTasksByWh.has(numWh)) pickupTasksByWh.set(numWh, []);
-        pickupTasksByWh.get(numWh).push(o);
-      });
-    }
-  });
-
-  let curLat = startPos.lat;
-  let curLng = startPos.lng;
-  const steps = [];
-
-  while (pendingWarehouses.length > 0 || pendingOrders.length > 0) {
-    const readyOrders = pendingOrders.filter(o =>
-      (o.warehouse_ids || []).every(whId => visitedWhIds.has(Number(whId)))
-    );
-
-    let bestCandidate = null;
-    let bestScore = Infinity;
-    const finishBias = endPoint ? 0.28 : 0;
-
-    pendingWarehouses.forEach((wh, idx) => {
-      const d = haversineDist(curLat, curLng, wh.lat, wh.lng);
-      const distToFinish = endPoint ? haversineDist(wh.lat, wh.lng, endPoint.lat, endPoint.lng) : 0;
-      const score = d - distToFinish * finishBias;
-      if (score < bestScore) {
-        bestScore = score;
-        bestCandidate = { type: 'warehouse', item: wh, idx };
-      }
-    });
-
-    readyOrders.forEach((ord) => {
-      const d = haversineDist(curLat, curLng, ord.lat, ord.lng);
-      const distToFinish = endPoint ? haversineDist(ord.lat, ord.lng, endPoint.lat, endPoint.lng) : 0;
-      const score = d - distToFinish * finishBias;
-      if (score < bestScore) {
-        bestScore = score;
-        bestCandidate = { type: 'client', item: ord };
-      }
-    });
-
-    if (!bestCandidate) break;
-
-    if (bestCandidate.type === 'warehouse') {
-      const wh = bestCandidate.item;
-      const whNumId = Number(wh.id);
-      visitedWhIds.add(whNumId);
-      pendingWarehouses.splice(bestCandidate.idx, 1);
-
-      const deliveryLabels = activeTasks
-        .map((o, i) => ({
-          num: i + 1,
-          address: o.address,
-          isPickup: isPickupOnlyTask(o),
-          note: o.note,
-          hasWh: (o.warehouse_ids || []).map(Number).includes(whNumId)
-        }))
-        .filter(x => x.hasWh)
-        .map(x => x.isPickup
-          ? `📦 №${x.num} На завтра (${x.note || 'в машину'})`
-          : `№${x.num} (${x.address.split(',')[0]})`
-        );
-
-      const linkedPickupTasks = pickupTasksByWh.get(whNumId) || [];
-      const singlePickupOrderId = (linkedPickupTasks.length === 1 && deliveryLabels.length === 1)
-        ? linkedPickupTasks[0].id
-        : null;
-
-      steps.push({
-        type: 'warehouse',
-        warehouseId: whNumId,
-        orderId: singlePickupOrderId,
-        title: `Забрать товар: ${wh.name}`,
-        subtitle: `Назначение: ${deliveryLabels.join(', ')}`,
-        note: wh.note,
-        phone: wh.phone,
-        lat: wh.lat,
-        lng: wh.lng,
-        done: false
-      });
-      curLat = wh.lat;
-      curLng = wh.lng;
-    } else {
-      const ord = bestCandidate.item;
-      const pIdx = pendingOrders.findIndex(x => x.id === ord.id);
-      if (pIdx !== -1) pendingOrders.splice(pIdx, 1);
-
-      steps.push({
-        type: 'client',
-        orderId: ord.id,
-        title: `Доставка №${ord.orderNum}: ${ord.address}`,
-        subtitle: ord.note || 'Отдать заказ клиенту',
-        note: '',
-        phone: '',
-        lat: ord.lat,
-        lng: ord.lng,
-        done: false
-      });
-      curLat = ord.lat;
-      curLng = ord.lng;
-    }
-  }
-
-  if (endPoint) {
-    steps.push({
-      type: 'finish',
-      title: `Конечная остановка: ${endPoint.label}`,
-      subtitle: `Завершение маршрута (${endPoint.lat}, ${endPoint.lng})`,
-      note: '',
-      phone: '',
-      lat: endPoint.lat,
-      lng: endPoint.lng,
-      done: false
-    });
-  }
-
-  return steps;
-}
-
 window.buildOptimalRoute = async function() {
-  const activeTasks = orders.filter(o => o.status !== 'delivered');
-  if (activeTasks.length === 0) {
-    alert('Нет активных задач на сегодня.');
+  const activeOrders = orders.filter(o => o.status !== 'delivered');
+  if (activeOrders.length === 0) {
+    alert('Нет активных (недоставленных) заказов на сегодня.');
     return;
   }
   const btn = document.getElementById('build-btn');
@@ -1577,7 +1212,106 @@ window.buildOptimalRoute = async function() {
   try {
     const startPos = await getStartCoordinates();
     const endPoint = getSelectedEndPoint();
-    const steps = computeRouteStepsFromPoint(startPos, activeTasks, new Set(), endPoint);
+
+    const requiredWarehouseIds = new Set();
+    activeOrders.forEach(o => (o.warehouse_ids || []).forEach(id => requiredWarehouseIds.add(Number(id))));
+
+    const pendingWarehouses = Array.from(requiredWarehouseIds)
+      .map(id => warehouses.find(w => Number(w.id) === id))
+      .filter(Boolean);
+
+    const visitedWhIds = new Set();
+    const pendingOrders = activeOrders.map((o, i) => ({ ...o, orderNum: i + 1 }));
+
+    let curLat = startPos.lat;
+    let curLng = startPos.lng;
+    const steps = [];
+
+    while (pendingWarehouses.length > 0 || pendingOrders.length > 0) {
+      const readyOrders = pendingOrders.filter(o =>
+        (o.warehouse_ids || []).every(whId => visitedWhIds.has(Number(whId)))
+      );
+
+      let bestCandidate = null;
+      let bestScore = Infinity;
+      const finishBias = endPoint ? 0.28 : 0;
+
+      pendingWarehouses.forEach((wh, idx) => {
+        const d = haversineDist(curLat, curLng, wh.lat, wh.lng);
+        const distToFinish = endPoint ? haversineDist(wh.lat, wh.lng, endPoint.lat, endPoint.lng) : 0;
+        const score = d - distToFinish * finishBias;
+        if (score < bestScore) {
+          bestScore = score;
+          bestCandidate = { type: 'warehouse', item: wh, idx };
+        }
+      });
+
+      readyOrders.forEach((ord) => {
+        const d = haversineDist(curLat, curLng, ord.lat, ord.lng);
+        const distToFinish = endPoint ? haversineDist(ord.lat, ord.lng, endPoint.lat, endPoint.lng) : 0;
+        const score = d - distToFinish * finishBias;
+        if (score < bestScore) {
+          bestScore = score;
+          bestCandidate = { type: 'client', item: ord };
+        }
+      });
+
+      if (!bestCandidate) break;
+
+      if (bestCandidate.type === 'warehouse') {
+        const wh = bestCandidate.item;
+        visitedWhIds.add(Number(wh.id));
+        pendingWarehouses.splice(bestCandidate.idx, 1);
+
+        const ordersForThisWh = activeOrders
+          .map((o, i) => ({ num: i + 1, address: o.address, hasWh: (o.warehouse_ids || []).map(Number).includes(Number(wh.id)) }))
+          .filter(x => x.hasWh);
+
+        steps.push({
+          type: 'warehouse',
+          title: `Забрать товар: ${wh.name}`,
+          subtitle: `Для заказов: ${ordersForThisWh.map(x => `№${x.num} (${x.address.split(',')[0]})`).join(', ')}`,
+          note: wh.note,
+          phone: wh.phone,
+          lat: wh.lat,
+          lng: wh.lng,
+          done: false
+        });
+        curLat = wh.lat;
+        curLng = wh.lng;
+      } else {
+        const ord = bestCandidate.item;
+        const pIdx = pendingOrders.findIndex(x => x.id === ord.id);
+        if (pIdx !== -1) pendingOrders.splice(pIdx, 1);
+
+        steps.push({
+          type: 'client',
+          orderId: ord.id,
+          title: `Доставка №${ord.orderNum}: ${ord.address}`,
+          subtitle: ord.note || 'Отдать заказ клиенту',
+          note: '',
+          phone: '',
+          lat: ord.lat,
+          lng: ord.lng,
+          done: false
+        });
+        curLat = ord.lat;
+        curLng = ord.lng;
+      }
+    }
+
+    if (endPoint) {
+      steps.push({
+        type: 'finish',
+        title: `Конечная остановка: ${endPoint.label}`,
+        subtitle: `Завершение маршрута (${endPoint.lat}, ${endPoint.lng})`,
+        note: '',
+        phone: '',
+        lat: endPoint.lat,
+        lng: endPoint.lng,
+        done: false
+      });
+    }
 
     builtRouteSteps = steps;
     activeRouteStart = startPos;
@@ -1589,59 +1323,6 @@ window.buildOptimalRoute = async function() {
   } finally {
     btn.disabled = false;
     btn.textContent = '🚀 Пересчитать маршрут';
-  }
-};
-
-// Пересчет оставшегося хвоста маршрута от текущего местоположения водителя (после дозаказа)
-window.recalculateFromCurrentPosition = async function() {
-  const activeTasks = orders.filter(o => o.status !== 'delivered');
-  if (activeTasks.length === 0) {
-    alert('Все заказы на сегодня уже выполнены!');
-    return;
-  }
-
-  const btn = document.getElementById('recalc-gps-btn');
-  if (btn) {
-    btn.disabled = true;
-    btn.textContent = '⏳ Определяю GPS и перестраиваю...';
-  }
-
-  try {
-    // 1. Сохраняем уже выполненные шаги и запоминаем посещённые склады
-    const completedSteps = builtRouteSteps.filter(st => st.done && st.type !== 'finish');
-    const visitedWhIds = new Set();
-    completedSteps.forEach(st => {
-      if (st.type === 'warehouse') {
-        if (st.warehouseId) {
-          visitedWhIds.add(Number(st.warehouseId));
-        } else {
-          const matchedWh = warehouses.find(w => Math.abs(w.lat - st.lat) < 0.0005 && Math.abs(w.lng - st.lng) < 0.0005);
-          if (matchedWh) visitedWhIds.add(Number(matchedWh.id));
-        }
-      }
-    });
-
-    // 2. Получаем актуальные координаты машины
-    const currentPos = await getCurrentGpsPositionWithFallback();
-    const endPoint = getSelectedEndPoint();
-
-    // 3. Строим оптимальный остаток от текущей позиции
-    const remainingSteps = computeRouteStepsFromPoint(currentPos, activeTasks, visitedWhIds, endPoint);
-    const mergedSteps = [...completedSteps, ...remainingSteps];
-
-    builtRouteSteps = mergedSteps;
-    activeRouteStart = currentPos;
-    activeRouteDate = todayStr;
-
-    await drawRouteOnMapAndList(currentPos, mergedSteps, true);
-    await syncRouteToCloud();
-
-    if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
-  } finally {
-    if (btn) {
-      btn.disabled = false;
-      btn.textContent = '📡 Пересчитать от моей текущей точки';
-    }
   }
 };
 
@@ -1665,18 +1346,15 @@ async function drawRouteOnMapAndList(startPos, steps, fitMap = true) {
       zIndex: 500
     });
     startMarker.addListener('click', () => {
-      sharedInfoWindow.setContent(`<b>Старт / Текущая точка:</b> ${startPos.label}`);
+      sharedInfoWindow.setContent(`<b>Старт:</b> ${startPos.label}`);
       sharedInfoWindow.open(gmap, startMarker);
     });
     gRouteOverlays.push(startMarker);
   }
 
-  // Линию пути строим от текущей стартовой точки по всем ещё не выполненным шагам
-  const activePathSteps = steps.filter(st => !st.done);
-  const pathStepsToDraw = activePathSteps.length > 0 ? activePathSteps : steps;
-
   const coordsList = [`${startPos.lng},${startPos.lat}`];
   steps.forEach((st, idx) => {
+    coordsList.push(`${st.lng},${st.lat}`);
     if (gmap) {
       const pos = { lat: st.lat, lng: st.lng };
       bounds.extend(pos);
@@ -1690,7 +1368,7 @@ async function drawRouteOnMapAndList(startPos, steps, fitMap = true) {
           path: google.maps.SymbolPath.CIRCLE,
           scale: 14,
           fillColor,
-          fillOpacity: st.done ? 0.4 : 1,
+          fillOpacity: st.done ? 0.45 : 1,
           strokeColor: '#ffffff',
           strokeWeight: 2
         },
@@ -1703,10 +1381,6 @@ async function drawRouteOnMapAndList(startPos, steps, fitMap = true) {
       });
       gRouteOverlays.push(m);
     }
-  });
-
-  pathStepsToDraw.forEach(st => {
-    coordsList.push(`${st.lng},${st.lat}`);
   });
 
   let distKm = 0;
@@ -1729,7 +1403,7 @@ async function drawRouteOnMapAndList(startPos, steps, fitMap = true) {
       throw new Error('OSRM fallback');
     }
   } catch (e) {
-    const latlngs = [{ lat: startPos.lat, lng: startPos.lng }, ...pathStepsToDraw.map(s => ({ lat: s.lat, lng: s.lng }))];
+    const latlngs = [{ lat: startPos.lat, lng: startPos.lng }, ...steps.map(s => ({ lat: s.lat, lng: s.lng }))];
     for (let i = 0; i < latlngs.length - 1; i++) {
       distKm += haversineDist(latlngs[i].lat, latlngs[i].lng, latlngs[i + 1].lat, latlngs[i + 1].lng) * 1.25;
     }
@@ -1754,7 +1428,7 @@ window.toggleStepDone = async function(idx) {
   const st = builtRouteSteps[idx];
   if (!st) return;
   st.done = !st.done;
-  if (st.orderId) {
+  if (st.type === 'client' && st.orderId) {
     await sbRest(`orders?id=eq.${st.orderId}`, {
       method: 'PATCH',
       body: JSON.stringify({ status: st.done ? 'delivered' : 'new' })
@@ -1794,13 +1468,10 @@ function renderRouteStepsList() {
   }).join('');
 
   const gmapsContainer = document.getElementById('gmaps-links-container');
-  const remainingSteps = builtRouteSteps.filter(st => !st.done);
-  const stepsForNav = remainingSteps.length > 0 ? remainingSteps : builtRouteSteps;
-
   const chunkSize = 9;
   const chunks = [];
-  for (let i = 0; i < stepsForNav.length; i += chunkSize) {
-    chunks.push(stepsForNav.slice(i, i + chunkSize));
+  for (let i = 0; i < builtRouteSteps.length; i += chunkSize) {
+    chunks.push(builtRouteSteps.slice(i, i + chunkSize));
   }
 
   gmapsContainer.innerHTML = chunks.map((chunk, cIdx) => {
@@ -1810,7 +1481,7 @@ function renderRouteStepsList() {
     if (waypoints) url += `&waypoints=${encodeURIComponent(waypoints)}`;
     const label = chunks.length > 1
       ? `🗺️ Открыть в Google Maps (Часть ${cIdx + 1} из ${chunks.length})`
-      : `🗺️ Открыть оставшийся маршрут в Google Maps`;
+      : `🗺️ Открыть весь маршрут в Google Maps`;
     return `<button type="button" class="btn btn-primary" onclick="window.openExternalUrl('${url}')">${label}</button>`;
   }).join('');
 }
