@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Маршрутизатор доставок v2.4</title>
+  <title>Маршрутизатор доставок v2.5</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <link rel="stylesheet" href="./css/style.css">
 </head>
 <body>
 
   <div class="header">
-    <h1>🚚 Маршрутизатор v2.4</h1>
+    <h1>🚚 Маршрутизатор v2.5</h1>
     <div class="header-badges">
       <span class="badge badge-amber" id="db-status-badge">Загрузка...</span>
       <span class="badge badge-blue" id="orders-count">Задач: 0</span>
@@ -43,12 +43,12 @@
         <div class="input-group" id="client-address-group">
           <label>Адрес клиента (Киев или область)</label>
           <div class="coords-row">
-            <input type="text" id="ord-address" placeholder="Например: Ирпень, Соборная 105" onkeydown="if(event.key==='Enter') window.geocodeClientAddress()">
+            <input type="text" id="ord-address" autocomplete="off" placeholder="Начни вводить улицу: Старосільська, Волоська..." oninput="window.handleSafeAddressInput(this.value)" onkeydown="if(event.key==='Enter') window.geocodeClientAddress()">
             <button type="button" class="btn btn-secondary" style="width:auto; padding:10px 10px; white-space:nowrap;" onclick="window.geocodeClientAddress()" id="geo-btn">🔍 Найти</button>
             <button type="button" class="btn btn-secondary" style="width:auto; padding:10px 10px;" onclick="window.startPickMode('order')">📍</button>
           </div>
           <div class="geo-suggestions" id="geo-suggestions"></div>
-          <div id="ord-coords-status" style="font-size:11px; color:#6b7280; margin-top:4px;">Укажи адрес и нажми «Найти» или отметь точкой 📍 на карте</div>
+          <div id="ord-coords-status" style="font-size:11px; color:#6b7280; margin-top:4px;">Введи минимум 4 буквы улицы или нажми 📍 на карте</div>
           <input type="hidden" id="ord-lat" value="">
           <input type="hidden" id="ord-lng" value="">
         </div>
@@ -255,7 +255,7 @@
     </button>
   </div>
 
-  <script type="module" src="./js/app.js?v=240"></script>
+  <script type="module" src="./js/app.js?v=250"></script>
   <script async defer src="https://maps.googleapis.com/maps/api/js?key=AIzaSyDD7_sEBPN1Lc3m6uGGIecmgvWyT-Io4fg&language=ru&region=UA&callback=initGoogleMap"></script>
 </body>
 </html>
