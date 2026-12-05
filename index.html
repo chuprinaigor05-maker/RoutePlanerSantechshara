@@ -36,13 +36,11 @@
       font-weight: 600;
     }
 
-    /* Экраны */
     .screen { flex: 1; display: none; flex-direction: column; overflow: hidden; position: relative; }
     .screen.active { display: flex; }
 
-    #map { flex: 1; width: 100%; z-index: 1; }
+    #map { flex: 1; width: 100%; z-index: 1; background: #e5e7eb; }
 
-    /* Плашка режима выбора точки */
     .pick-banner {
       display: none;
       position: absolute;
@@ -71,7 +69,6 @@
       cursor: pointer;
     }
 
-    /* Вкладка складов */
     .scroll-area {
       flex: 1;
       overflow-y: auto;
@@ -130,7 +127,6 @@
       font-size: 12px;
     }
 
-    /* Карточка сохраненного склада */
     .wh-item {
       background-color: var(--tg-theme-secondary-bg-color, #f9fafb);
       border: 1px solid rgba(128,128,128,0.18);
@@ -153,7 +149,6 @@
     .wh-btn-map { background: #10b98120; color: #059669; }
     .wh-btn-del { background: #ef444420; color: #dc2626; margin-left: auto; }
 
-    /* Нижняя навигация */
     .tab-bar {
       display: flex;
       background-color: var(--tg-theme-secondary-bg-color, #f3f4f6);
@@ -198,8 +193,6 @@
   <!-- ЭКРАН 2: БАЗА СКЛАДОВ -->
   <div class="screen" id="screen-warehouses">
     <div class="scroll-area">
-      
-      <!-- Форма добавления -->
       <div class="card">
         <div class="card-title">➕ Новый склад</div>
         <div class="input-group">
@@ -224,16 +217,13 @@
         <button class="btn btn-primary" onclick="saveWarehouse()">Сохранить склад в базу</button>
       </div>
 
-      <!-- Кнопки резервной копии -->
       <div class="backup-row">
         <button class="btn btn-outline" onclick="exportWarehouses()">📤 Экспорт базы</button>
         <button class="btn btn-outline" onclick="document.getElementById('import-file').click()">📥 Импорт базы</button>
         <input type="file" id="import-file" accept=".json" style="display:none" onchange="importWarehouses(event)">
       </div>
 
-      <!-- Список складов -->
       <div id="warehouses-list"></div>
-
     </div>
   </div>
 
@@ -261,13 +251,41 @@
 
     // Инициализация карты
     const map = L.map('map', { zoomControl: false }).setView([50.4501, 30.5234], 11);
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-      attribution: '&copy; OpenStreetMap &copy; CARTO',
+
+    // Слои карт без API-ключей
+    const esriStreets = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
+      attribution: '&copy; Esri',
       maxZoom: 19
-    }).addTo(map);
+    });
+
+    const osmStandard = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; OpenStreetMap',
+      maxZoom: 19
+    });
+
+    const esriSat = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+      attribution: '&copy; Esri',
+      maxZoom: 19
+    });
+
+    // Основной слой + автопереключение при ошибке
+    esriStreets.addTo(map);
+    esriStreets.on('tileerror', function() {
+      if (!map.hasLayer(osmStandard)) {
+        map.removeLayer(esriStreets);
+        osmStandard.addTo(map);
+      }
+    });
+
+    // Переключатель слоев в правом верхнем углу карты
+    L.control.layers({
+      "Схема (Esri)": esriStreets,
+      "OpenStreetMap": osmStandard,
+      "Спутник": esriSat
+    }, null, { position: 'topright' }).addTo(map);
+
     warehouseMarkers.addTo(map);
 
-    // Переключение вкладок
     function switchTab(tab) {
       document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
       document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
@@ -280,7 +298,6 @@
       }
     }
 
-    // Режим выбора точки на карте
     function startPickMode() {
       isPickMode = true;
       document.getElementById('pick-banner').classList.add('active');
@@ -302,7 +319,6 @@
       cancelPickMode();
     });
 
-    // Сохранение склада
     function saveWarehouse() {
       const name = document.getElementById('wh-name').value.trim();
       const address = document.getElementById('wh-address').value.trim();
@@ -331,7 +347,6 @@
 
       localStorage.setItem(STORAGE_KEY, JSON.stringify(warehouses));
       
-      // Очистка полей
       document.getElementById('wh-name').value = '';
       document.getElementById('wh-address').value = '';
       document.getElementById('wh-coords').value = '';
@@ -341,20 +356,17 @@
       renderWarehouses();
     }
 
-    // Удаление склада
     function deleteWarehouse(id) {
       warehouses = warehouses.filter(w => w.id !== id);
       localStorage.setItem(STORAGE_KEY, JSON.stringify(warehouses));
       renderWarehouses();
     }
 
-    // Показать склад на карте
     function focusWarehouse(lat, lng) {
       switchTab('map');
       map.setView([lat, lng], 16);
     }
 
-    // Отрисовка списка и маркеров
     function renderWarehouses() {
       document.getElementById('wh-count').textContent = `Складов: ${warehouses.length}`;
       const listEl = document.getElementById('warehouses-list');
@@ -366,7 +378,6 @@
       }
 
       listEl.innerHTML = warehouses.map(w => {
-        // Добавляем синий маркер на карту
         const marker = L.circleMarker([w.lat, w.lng], {
           radius: 8,
           fillColor: '#2563eb',
@@ -395,7 +406,6 @@
       }).join('');
     }
 
-    // Экспорт в JSON
     function exportWarehouses() {
       const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(warehouses, null, 2));
       const dlAnchor = document.createElement('a');
@@ -406,7 +416,6 @@
       dlAnchor.remove();
     }
 
-    // Импорт из JSON
     function importWarehouses(event) {
       const file = event.target.files[0];
       if (!file) return;
