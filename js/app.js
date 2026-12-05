@@ -481,6 +481,9 @@ window.createOrderFromEnRouteWarehouse = function(warehouseId) {
 
 // --- 6. ЖИВАЯ ТРАНСЛЯЦИЯ ГЕОПОЗИЦИИ ВОДИТЕЛЯ ---
 window.toggleGpsBroadcast = function() {
+  if (!currentUser || (currentUser.role !== 'driver' && currentUser.role !== 'admin')) {
+    return;
+  }
   if (isGpsTracking) stopGpsBroadcast();
   else startGpsBroadcast();
 };
