@@ -15,6 +15,7 @@ let driverLocations = [];
 let selectedWhForOrder = new Set();
 let builtRouteSteps = [];
 let pickTarget = null;
+let nearbyRadiusKm = 10; // Радиус поиска попутных складов (5 или 10 км)
 
 // Трекинг геопозиции водителя (watchPosition + страховочный таймер + WakeLock)
 let isGpsTracking = false;
@@ -34,6 +35,7 @@ let sharedInfoWindow = null;
 let gWhMarkers = [];
 let gDriverMarkers = [];
 let gRouteOverlays = [];
+let gHighlightOverlays = [];
 
 const todayStr = new Date().toISOString().split('T')[0];
 
@@ -159,8 +161,16 @@ window.initGoogleMap = function() {
   trafficLayer = new google.maps.TrafficLayer();
   sharedInfoWindow = new google.maps.InfoWindow();
 
+  sharedInfoWindow.addListener('closeclick', () => {
+    clearHighlightOverlays();
+  });
+
   gmap.addListener('click', function(e) {
-    if (!pickTarget) return;
+    if (!pickTarget) {
+      sharedInfoWindow.close();
+      clearHighlightOverlays();
+      return;
+    }
     const lat = e.latLng.lat().toFixed(6);
     const lng = e.latLng.lng().toFixed(6);
 
@@ -184,7 +194,202 @@ window.initGoogleMap = function() {
   renderDriversOnMap();
 };
 
-// --- 4. ЖИВАЯ ТРАНСЛЯЦИЯ ГЕОПОЗИЦИИ ДЛЯ МЕНЕДЖЕРОВ ---
+// --- 4. ПОПУТНЫЕ СКЛАДЫ ПО ПУТИ ВОДИТЕЛЯ (ДЛЯ МЕНЕДЖЕРА) ---
+function getNextTargetForDriver(driverLat, driverLng) {
+  // 1. Если в текущей сессии построен пошаговый маршрут — берем первый невыполненный шаг
+  const nextStep = builtRouteSteps.find(st => !st.done);
+  if (nextStep) {
+    return { lat: nextStep.lat, lng: nextStep.lng, title: nextStep.title };
+  }
+
+  // 2. Иначе берем ближайший невыполненный заказ из общей базы на сегодня
+  const activeOrders = orders.filter(o => o.status !== 'delivered');
+  if (activeOrders.length === 0) return null;
+
+  let nearest = null;
+  let minDist = Infinity;
+  activeOrders.forEach(o => {
+    const d = haversineDist(driverLat, driverLng, o.lat, o.lng);
+    if (d < minDist) {
+      minDist = d;
+      nearest = { lat: o.lat, lng: o.lng, title: o.address };
+    }
+  });
+  return nearest;
+}
+
+function findEnRouteWarehouses(driverLat, driverLng, radiusKm = 10) {
+  const nextTarget = getNextTargetForDriver(driverLat, driverLng);
+  const directDistToTarget = nextTarget
+    ? haversineDist(driverLat, driverLng, nextTarget.lat, nextTarget.lng)
+    : 0;
+
+  const candidates = warehouses.map(w => {
+    const distFromDriver = haversineDist(driverLat, driverLng, w.lat, w.lng);
+    if (distFromDriver > radiusKm) return null;
+
+    let detourKm = 0;
+    let isOnTheWay = true;
+
+    if (nextTarget && directDistToTarget > 0.5) {
+      const distWhToTarget = haversineDist(w.lat, w.lng, nextTarget.lat, nextTarget.lng);
+      detourKm = Math.max(0, distFromDriver + distWhToTarget - directDistToTarget);
+      // Считаем склад "по пути", если лишний крюк не превышает 60% от радиуса (напр. до 6 км при радиусе 10 км)
+      const maxAllowedDetour = Math.max(3.5, radiusKm * 0.6);
+      if (detourKm > maxAllowedDetour) {
+        isOnTheWay = false;
+      }
+    }
+
+    if (!isOnTheWay) return null;
+
+    // Сортировочный балл: приоритет минимальному крюку, затем дистанции от машины
+    const score = nextTarget ? (detourKm * 1.5 + distFromDriver * 0.5) : distFromDriver;
+
+    return {
+      ...w,
+      distFromDriver,
+      detourKm,
+      score
+    };
+  }).filter(Boolean);
+
+  candidates.sort((a, b) => a.score - b.score);
+  return { list: candidates, nextTarget };
+}
+
+function clearHighlightOverlays() {
+  gHighlightOverlays.forEach(o => o.setMap(null));
+  gHighlightOverlays = [];
+}
+
+function drawDriverRadiusAndHighlights(driver, radiusKm, matchedWarehouses, nextTarget) {
+  clearHighlightOverlays();
+  if (!gmap) return;
+
+  const center = { lat: driver.lat, lng: driver.lng };
+
+  // Полупрозрачный круг радиуса вокруг машины
+  const circle = new google.maps.Circle({
+    strokeColor: '#2563eb',
+    strokeOpacity: 0.45,
+    strokeWeight: 1.5,
+    fillColor: '#2563eb',
+    fillOpacity: 0.08,
+    map: gmap,
+    center,
+    radius: radiusKm * 1000,
+    clickable: false
+  });
+  gHighlightOverlays.push(circle);
+
+  // Линия к следующей точке маршрута (если есть)
+  if (nextTarget) {
+    const targetLine = new google.maps.Polyline({
+      path: [center, { lat: nextTarget.lat, lng: nextTarget.lng }],
+      geodesic: true,
+      strokeColor: '#10b981',
+      strokeOpacity: 0.65,
+      strokeWeight: 3,
+      map: gmap,
+      clickable: false
+    });
+    gHighlightOverlays.push(targetLine);
+  }
+
+  // Подсветка подходящих складов по пути
+  matchedWarehouses.forEach(w => {
+    const ring = new google.maps.Marker({
+      position: { lat: w.lat, lng: w.lng },
+      map: gmap,
+      icon: {
+        path: google.maps.SymbolPath.CIRCLE,
+        scale: 12,
+        fillColor: '#f59e0b',
+        fillOpacity: 0.35,
+        strokeColor: '#d97706',
+        strokeWeight: 2
+      },
+      clickable: false,
+      zIndex: 850
+    });
+    gHighlightOverlays.push(ring);
+  });
+}
+
+function buildDriverPopupHtml(driver) {
+  const updatedTime = new Date(driver.updated_at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const { list, nextTarget } = findEnRouteWarehouses(driver.lat, driver.lng, nearbyRadiusKm);
+
+  drawDriverRadiusAndHighlights(driver, nearbyRadiusKm, list, nextTarget);
+
+  const targetBlock = nextTarget
+    ? `<div style="font-size:11px; color:#059669; background:#10b98115; padding:4px 7px; border-radius:6px; margin-top:5px;">🎯 Следующая точка: <b>${nextTarget.title}</b></div>`
+    : `<div style="font-size:11px; color:#6b7280; margin-top:4px;">Активных заказов в маршруте пока нет — показаны все базы рядом</div>`;
+
+  const listHtml = list.length > 0
+    ? list.map(w => {
+        const detourText = nextTarget
+          ? (w.detourKm < 0.7 ? 'прямо по пути' : `крюк +${w.detourKm.toFixed(1)} км`)
+          : `${w.distFromDriver.toFixed(1)} км от машины`;
+        return `
+          <div style="padding:6px 0; border-bottom:1px solid #e5e7eb; display:flex; justify-content:space-between; align-items:center; gap:6px;">
+            <div style="flex:1; min-width:0;">
+              <div style="font-weight:600; font-size:12px; color:#111827; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">🏭 ${w.name}</div>
+              <div style="font-size:11px; color:#4b5563;">${w.distFromDriver.toFixed(1)} км • <span style="color:#d97706; font-weight:600;">${detourText}</span></div>
+            </div>
+            <button type="button" onclick="window.createOrderFromEnRouteWarehouse(${w.id})" style="padding:4px 7px; border:none; border-radius:6px; background:#2563eb; color:#fff; font-size:11px; font-weight:600; cursor:pointer; white-space:nowrap;">+ Заказ</button>
+          </div>
+        `;
+      }).join('')
+    : `<div style="font-size:12px; color:#6b7280; padding:8px 0;">В радиусе ${nearbyRadiusKm} км по пути складов нет. Попробуй переключить на 10 км.</div>`;
+
+  return `
+    <div style="color:#111827; font-size:13px; width:265px; max-width:78vw;">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <b>🚚 ${driver.driver_name}</b>
+        <span style="font-size:11px; color:#059669; font-weight:600;">${driver.speed || 0} км/ч</span>
+      </div>
+      <div style="font-size:11px; color:#6b7280;">Обновлено в ${updatedTime}</div>
+      ${targetBlock}
+
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-top:8px; padding-top:6px; border-top:1px solid #e5e7eb;">
+        <span style="font-size:11px; font-weight:700; color:#374151;">Склады по пути (${list.length}):</span>
+        <div style="display:flex; gap:4px;">
+          <button type="button" onclick="window.setDriverSearchRadius(${driver.driver_id}, 5)" style="padding:2px 7px; border-radius:5px; border:1px solid #2563eb; font-size:11px; font-weight:600; cursor:pointer; background:${nearbyRadiusKm === 5 ? '#2563eb' : '#fff'}; color:${nearbyRadiusKm === 5 ? '#fff' : '#2563eb'};">5 км</button>
+          <button type="button" onclick="window.setDriverSearchRadius(${driver.driver_id}, 10)" style="padding:2px 7px; border-radius:5px; border:1px solid #2563eb; font-size:11px; font-weight:600; cursor:pointer; background:${nearbyRadiusKm === 10 ? '#2563eb' : '#fff'}; color:${nearbyRadiusKm === 10 ? '#fff' : '#2563eb'};">10 км</button>
+        </div>
+      </div>
+
+      <div style="max-height:175px; overflow-y:auto; margin-top:4px;">
+        ${listHtml}
+      </div>
+    </div>
+  `;
+}
+
+window.setDriverSearchRadius = function(driverId, radiusKm) {
+  nearbyRadiusKm = radiusKm;
+  const driver = driverLocations.find(d => Number(d.driver_id) === Number(driverId));
+  if (!driver || !sharedInfoWindow) return;
+  sharedInfoWindow.setContent(buildDriverPopupHtml(driver));
+};
+
+window.createOrderFromEnRouteWarehouse = function(warehouseId) {
+  selectedWhForOrder.clear();
+  selectedWhForOrder.add(Number(warehouseId));
+  sharedInfoWindow.close();
+  clearHighlightOverlays();
+  window.renderOrderWarehouseChips();
+  window.switchTab('orders');
+  const scrollArea = document.getElementById('orders-scroll');
+  if (scrollArea) scrollArea.scrollTo({ top: 0, behavior: 'smooth' });
+  const addrInput = document.getElementById('ord-address');
+  if (addrInput) addrInput.focus();
+  if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+};
+
+// --- 5. ЖИВАЯ ТРАНСЛЯЦИЯ ГЕОПОЗИЦИИ ВОДИТЕЛЯ ---
 window.toggleGpsBroadcast = function() {
   if (isGpsTracking) {
     stopGpsBroadcast();
@@ -198,9 +403,7 @@ async function requestScreenWakeLock() {
     if ('wakeLock' in navigator) {
       wakeLockSentinel = await navigator.wakeLock.request('screen');
     }
-  } catch (e) {
-    // Игнорируем, если WebView ограничивает WakeLock
-  }
+  } catch (e) {}
 }
 
 function releaseScreenWakeLock() {
@@ -223,7 +426,6 @@ async function pushCoordsToSupabase(lat, lng, speedMs) {
   const speedKmh = speedMs && speedMs > 0 ? Math.round(speedMs * 3.6) : 0;
 
   try {
-    // Используем ?on_conflict=driver_id для гарантированного UPSERT при каждом обновлении
     await sbRest('driver_locations?on_conflict=driver_id', {
       method: 'POST',
       headers: {
@@ -285,16 +487,13 @@ function startGpsBroadcast() {
   updateGpsUi();
   requestScreenWakeLock();
 
-  // 1. Мгновенная первая фиксация точки
   forceSingleGpsRead(true);
 
-  // 2. Постоянная подписка watchPosition (срабатывает при каждом смещении автомобиля)
   gpsWatchId = navigator.geolocation.watchPosition(
     (pos) => {
       lastKnownCoords = pos.coords;
       const now = Date.now();
-      const minInterval = 8000; // Не чаще раза в 8 секунд, чтобы не спамить базу
-      if (now - lastSentTimestamp >= minInterval) {
+      if (now - lastSentTimestamp >= 8000) {
         pushCoordsToSupabase(pos.coords.latitude, pos.coords.longitude, pos.coords.speed);
       }
     },
@@ -304,11 +503,9 @@ function startGpsBroadcast() {
     { enableHighAccuracy: true, maximumAge: 3000, timeout: 15000 }
   );
 
-  // 3. Страховочный таймер раз в 12 секунд (если машина стоит на светофоре или watchPosition заснул)
   gpsBackupTimerId = setInterval(() => {
     if (!isGpsTracking) return;
-    const now = Date.now();
-    if (now - lastSentTimestamp >= 11000) {
+    if (Date.now() - lastSentTimestamp >= 11000) {
       forceSingleGpsRead(true);
     }
   }, 12000);
@@ -371,29 +568,22 @@ function renderDriversOnMap() {
 
   driverLocations.forEach(d => {
     if (!d.is_online) return;
-    const updatedTime = new Date(d.updated_at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
     const marker = new google.maps.Marker({
       position: { lat: d.lat, lng: d.lng },
       map: gmap,
-      title: `🚚 ${d.driver_name}`,
-      label: { text: '🚚', fontSize: '20px' },
+      title: `🚚 ${d.driver_name} — нажми, чтобы увидеть склады по пути`,
+      label: { text: '🚚', fontSize: '22px' },
       zIndex: 999
     });
     marker.addListener('click', () => {
-      sharedInfoWindow.setContent(`
-        <div style="color:#111; font-size:13px;">
-          <b>🚚 ${d.driver_name}</b><br>
-          Скорость: <b>${d.speed || 0} км/ч</b><br>
-          Обновлено: ${updatedTime}
-        </div>
-      `);
+      sharedInfoWindow.setContent(buildDriverPopupHtml(d));
       sharedInfoWindow.open(gmap, marker);
     });
     gDriverMarkers.push(marker);
   });
 }
 
-// --- 5. РАБОТА СО СКЛАДАМИ В SUPABASE ---
+// --- 6. РАБОТА СО СКЛАДАМИ В SUPABASE ---
 async function loadWarehouses() {
   const data = await sbRest('warehouses?select=*&order=id.asc');
   warehouses = data || [];
@@ -434,6 +624,7 @@ function renderWarehousesOnMap() {
       </div>
     `;
     marker.addListener('click', () => {
+      clearHighlightOverlays();
       sharedInfoWindow.setContent(popupHtml);
       sharedInfoWindow.open(gmap, marker);
     });
@@ -568,7 +759,7 @@ window.deleteWarehouse = async function(id) {
   }
 };
 
-// --- 6. РАБОТА С ЗАКАЗАМИ В SUPABASE ---
+// --- 7. РАБОТА С ЗАКАЗАМИ В SUPABASE ---
 async function loadOrders() {
   const data = await sbRest(`orders?delivery_date=eq.${todayStr}&select=*&order=created_at.asc`);
   orders = data || [];
@@ -684,7 +875,7 @@ window.clearAllOrders = async function() {
   await loadOrders();
 };
 
-// --- 7. ПАНЕЛЬ АДМИНИСТРАТОРА ---
+// --- 8. ПАНЕЛЬ АДМИНИСТРАТОРА ---
 async function loadUsersList() {
   const users = await sbRest('app_users?select=*&order=created_at.asc');
   const listEl = document.getElementById('admin-users-list');
@@ -761,7 +952,7 @@ function renderAdminLiveMonitor() {
   }).join('');
 }
 
-// --- 8. ГЕОКОДИРОВАНИЕ И ПОСТРОЕНИЕ МАРШРУТА ---
+// --- 9. ГЕОКОДИРОВАНИЕ И ПОСТРОЕНИЕ МАРШРУТА ---
 window.selectGeoCandidate = function(lat, lng, fullLabel) {
   document.getElementById('ord-lat').value = lat.toFixed(6);
   document.getElementById('ord-lng').value = lng.toFixed(6);
@@ -1046,6 +1237,7 @@ async function drawRouteOnMapAndList(startPos, steps) {
         zIndex: 600 + idx
       });
       m.addListener('click', () => {
+        clearHighlightOverlays();
         sharedInfoWindow.setContent(`<b>${idx + 1}. ${st.title}</b><br>${st.subtitle}`);
         sharedInfoWindow.open(gmap, m);
       });
@@ -1149,7 +1341,7 @@ function renderRouteStepsList() {
   }).join('');
 }
 
-// --- 9. ВСПОМОГАТЕЛЬНЫЕ UI-ФУНКЦИИ ---
+// --- 10. ВСПОМОГАТЕЛЬНЫЕ UI-ФУНКЦИИ ---
 function populateStartSelect() {
   const sel = document.getElementById('start-point-select');
   if (!sel) return;
@@ -1237,7 +1429,7 @@ window.focusPoint = function(lat, lng) {
   window.switchTab('map');
   if (gmap) {
     gmap.setCenter({ lat, lng });
-    gmap.setZoom(16);
+    gmap.setZoom(14);
   }
 };
 
