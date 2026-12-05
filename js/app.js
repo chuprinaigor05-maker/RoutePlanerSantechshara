@@ -11,6 +11,7 @@ const supabase = createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_KEY);
 let currentUser = null;
 let warehouses = [];
 let orders = [];
+let requisites = [];
 let driverLocations = [];
 let selectedWhForOrder = new Set();
 let builtRouteSteps = [];
@@ -19,6 +20,7 @@ let activeRouteStats = "";
 let activeRouteDate = null;
 let pickTarget = null;
 let nearbyRadiusKm = 10;
+let activeChatPhoneForModal = "";
 
 // Трекинг геопозиции водителя
 let isGpsTracking = false;
@@ -45,6 +47,37 @@ const todayStr = new Date().toISOString().split('T')[0];
 function canManageWarehouses() {
   return currentUser && currentUser.role === 'admin';
 }
+
+// Нормализация украинского номера телефона в формат +380XXXXXXXXX для ссылки t.me/+380...
+function normalizeUaPhone(rawPhone) {
+  if (!rawPhone) return '';
+  const digits = String(rawPhone).replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.length === 10 && digits.startsWith('0')) {
+    return '+38' + digits;
+  }
+  if (digits.length === 12 && digits.startsWith('380')) {
+    return '+' + digits;
+  }
+  if (digits.length === 9) {
+    return '+380' + digits;
+  }
+  return '+' + digits;
+}
+
+window.openTelegramChat = function(rawPhone) {
+  const normalized = normalizeUaPhone(rawPhone);
+  if (!normalized) {
+    alert('Номер телефона не указан');
+    return;
+  }
+  const tgUrl = `https://t.me/${normalized}`;
+  if (tg && typeof tg.openTelegramLink === 'function') {
+    tg.openTelegramLink(tgUrl);
+  } else {
+    window.openExternalUrl(tgUrl);
+  }
+};
 
 async function sbRest(path, options = {}) {
   const url = `${CONFIG.SUPABASE_URL}/rest/v1/${path}`;
@@ -99,6 +132,7 @@ async function initAuthAndData() {
     await Promise.all([
       loadWarehouses(),
       loadOrders(),
+      loadRequisites(),
       loadDriverLocations(),
       loadUsersList()
     ]);
@@ -148,6 +182,7 @@ function setupRealtimeSubscriptions() {
       .channel('public:all-changes')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, () => loadOrders())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'warehouses' }, () => loadWarehouses())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'requisites' }, () => loadRequisites())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'driver_locations' }, () => loadDriverLocations())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'app_users' }, () => loadUsersList())
       .subscribe();
@@ -156,7 +191,117 @@ function setupRealtimeSubscriptions() {
   }
 }
 
-// --- 3. ИНИЦИАЛИЗАЦИЯ GOOGLE MAPS ---
+// --- 3. РЕКВИЗИТЫ ФОП (ЗАГРУЗКА, ДОБАВЛЕНИЕ И МОДАЛКА ОТПРАВКИ) ---
+async function loadRequisites() {
+  try {
+    const data = await sbRest('requisites?select=*&order=id.asc');
+    requisites = data || [];
+    renderAdminRequisites();
+  } catch (e) {
+    console.warn('Таблица requisites ещё не создана:', e);
+  }
+}
+
+function renderAdminRequisites() {
+  const listEl = document.getElementById('admin-requisites-list');
+  if (!listEl) return;
+  if (requisites.length === 0) {
+    listEl.innerHTML = '<div style="font-size:12px; color:#6b7280;">Пока не добавлено ни одного ФОП. Добавь первый выше.</div>';
+    return;
+  }
+  listEl.innerHTML = requisites.map(r => `
+    <div style="padding:8px 10px; border:1px solid rgba(128,128,128,0.2); border-radius:10px; margin-bottom:8px;">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <b style="font-size:13px;">💳 ${r.fop_name}</b>
+        <button type="button" class="wh-btn wh-btn-del" style="padding:3px 7px;" onclick="window.deleteRequisite(${r.id})">🗑️</button>
+      </div>
+      <pre style="margin:6px 0 0; font-family:inherit; font-size:11px; color:#4b5563; white-space:pre-wrap;">${r.details}</pre>
+    </div>
+  `).join('');
+}
+
+window.addRequisite = async function() {
+  if (!canManageWarehouses()) return;
+  const fopName = document.getElementById('req-fop-name').value.trim();
+  const details = document.getElementById('req-fop-details').value.trim();
+
+  if (!fopName || !details) {
+    alert('Укажи название ФОП и текст реквизитов!');
+    return;
+  }
+
+  try {
+    await sbRest('requisites', {
+      method: 'POST',
+      body: JSON.stringify([{ fop_name: fopName, details }])
+    });
+    document.getElementById('req-fop-name').value = '';
+    document.getElementById('req-fop-details').value = '';
+    if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+    await loadRequisites();
+  } catch (err) {
+    alert('Ошибка сохранения реквизитов: ' + err.message);
+  }
+};
+
+window.deleteRequisite = async function(id) {
+  if (!canManageWarehouses()) return;
+  if (!confirm('Удалить эти реквизиты ФОП?')) return;
+  await sbRest(`requisites?id=eq.${id}`, { method: 'DELETE' });
+  await loadRequisites();
+};
+
+window.openRequisitesModal = function(clientPhone = '') {
+  activeChatPhoneForModal = clientPhone || '';
+  const modal = document.getElementById('req-modal');
+  const listEl = document.getElementById('req-modal-list');
+  const hintEl = document.getElementById('req-modal-hint');
+
+  if (requisites.length === 0) {
+    listEl.innerHTML = '<div style="padding:14px; text-align:center; color:#6b7280; font-size:13px;">Реквизиты ФОП ещё не заполнены. Администратор может добавить их во вкладке «👑 Админ».</div>';
+  } else {
+    hintEl.textContent = activeChatPhoneForModal
+      ? `Нажми на нужный ФОП — реквизиты скопируются и откроется чат Telegram (${normalizeUaPhone(activeChatPhoneForModal)}):`
+      : 'Нажми на нужный ФОП, чтобы скопировать реквизиты в буфер обмена:';
+
+    listEl.innerHTML = requisites.map(r => `
+      <div onclick="window.selectAndCopyRequisite(${r.id})" style="padding:10px 12px; border:1px solid #d1d5db; border-radius:12px; margin-bottom:8px; cursor:pointer; background:rgba(37,99,235,0.04);">
+        <div style="font-weight:700; font-size:14px; color:#2563eb; margin-bottom:4px;">💳 ${r.fop_name}</div>
+        <pre style="margin:0; font-family:inherit; font-size:12px; white-space:pre-wrap; line-height:1.35;">${r.details}</pre>
+      </div>
+    `).join('');
+  }
+
+  modal.style.display = 'flex';
+};
+
+window.closeRequisitesModal = function() {
+  document.getElementById('req-modal').style.display = 'none';
+};
+
+window.selectAndCopyRequisite = function(reqId) {
+  const req = requisites.find(r => Number(r.id) === Number(reqId));
+  if (!req) return;
+
+  const afterCopy = () => {
+    if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+    const phoneToOpen = activeChatPhoneForModal;
+    window.closeRequisitesModal();
+    if (phoneToOpen) {
+      window.openTelegramChat(phoneToOpen);
+    } else {
+      alert(`Реквизиты «${req.fop_name}» скопированы!`);
+    }
+  };
+
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(req.details).then(afterCopy).catch(afterCopy);
+  } else {
+    afterCopy();
+  }
+};
+
+// --- 4. ИНИЦИАЛИЗАЦИЯ GOOGLE MAPS ---
 function createGoogleMapInstance() {
   if (gmap) return;
   if (!window.google || !window.google.maps) return;
@@ -227,7 +372,7 @@ if (window.google && window.google.maps) {
   }, 300);
 }
 
-// --- 4. СИНХРОНИЗАЦИЯ МАРШРУТА С ОБЛАКОМ ---
+// --- 5. СИНХРОНИЗАЦИЯ МАРШРУТА С ОБЛАКОМ ---
 async function syncRouteToCloud() {
   if (!currentUser) return;
   const routePayload = builtRouteSteps.length > 0
@@ -298,7 +443,7 @@ function hydrateSharedRouteFromDrivers() {
   }
 }
 
-// --- 5. ПОПУТНЫЕ СКЛАДЫ ПО ПУТИ ВОДИТЕЛЯ ---
+// --- 6. ПОПУТНЫЕ СКЛАДЫ ПО ПУТИ ВОДИТЕЛЯ ---
 function getNextTargetForDriver(driverLat, driverLng) {
   const nextStep = builtRouteSteps.find(st => !st.done && st.type !== 'finish');
   if (nextStep) {
@@ -480,7 +625,7 @@ window.createOrderFromEnRouteWarehouse = function(warehouseId) {
   if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
 };
 
-// --- 6. ЖИВАЯ ТРАНСЛЯЦИЯ ГЕОПОЗИЦИИ ВОДИТЕЛЯ ---
+// --- 7. ЖИВАЯ ТРАНСЛЯЦИЯ ГЕОПОЗИЦИИ ВОДИТЕЛЯ ---
 window.toggleGpsBroadcast = function() {
   if (!currentUser || (currentUser.role !== 'driver' && currentUser.role !== 'admin')) {
     return;
@@ -681,7 +826,7 @@ function renderDriversOnMap() {
   });
 }
 
-// --- 7. РАБОТА СО СКЛАДАМИ В SUPABASE ---
+// --- 8. РАБОТА СО СКЛАДАМИ В SUPABASE ---
 async function loadWarehouses() {
   const data = await sbRest('warehouses?select=*&order=id.asc');
   warehouses = data || [];
@@ -857,7 +1002,7 @@ window.deleteWarehouse = async function(id) {
   }
 };
 
-// --- 8. РАБОТА С ЗАКАЗАМИ В SUPABASE ---
+// --- 9. РАБОТА С ЗАКАЗАМИ В SUPABASE ---
 async function loadOrders() {
   const data = await sbRest(`orders?delivery_date=eq.${todayStr}&select=*&order=created_at.asc`);
   orders = data || [];
@@ -879,6 +1024,17 @@ async function loadOrders() {
     }).join('');
 
     const isDelivered = o.status === 'delivered';
+    const normPhone = normalizeUaPhone(o.client_phone);
+    const safePhone = normPhone.replace(/'/g, "\\'");
+
+    const phoneActionsHtml = normPhone
+      ? `
+        <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:6px;">
+          <button type="button" class="wh-btn wh-btn-map" style="padding:4px 8px; font-size:11px;" onclick="window.openTelegramChat('${safePhone}')">✈️ Telegram (${normPhone})</button>
+          <button type="button" class="wh-btn wh-btn-edit" style="padding:4px 8px; font-size:11px;" onclick="window.openRequisitesModal('${safePhone}')">💳 Реквизиты</button>
+        </div>
+      `
+      : '';
 
     return `
       <div class="order-item ${isDelivered ? 'delivered' : ''}">
@@ -890,6 +1046,7 @@ async function loadOrders() {
           </div>
         </div>
         ${o.note ? `<div style="font-size:12px; color:#6b7280; margin-top:3px;">💬 ${o.note}</div>` : ''}
+        ${phoneActionsHtml}
         <div class="order-wh-tags">
           ${whTags || '<span class="order-wh-tag ready">✅ Товар уже в машине</span>'}
         </div>
@@ -900,6 +1057,7 @@ async function loadOrders() {
 
 window.addOrder = async function() {
   const address = document.getElementById('ord-address').value.trim();
+  const rawPhone = document.getElementById('ord-phone').value.trim();
   const note = document.getElementById('ord-note').value.trim();
   let lat = parseFloat(document.getElementById('ord-lat').value);
   let lng = parseFloat(document.getElementById('ord-lng').value);
@@ -920,12 +1078,14 @@ window.addOrder = async function() {
   }
 
   const finalAddress = document.getElementById('ord-address').value.trim();
+  const normalizedPhone = normalizeUaPhone(rawPhone);
 
   await sbRest('orders', {
     method: 'POST',
     body: JSON.stringify([{
       delivery_date: todayStr,
       address: finalAddress,
+      client_phone: normalizedPhone,
       lat,
       lng,
       note,
@@ -936,6 +1096,7 @@ window.addOrder = async function() {
   });
 
   document.getElementById('ord-address').value = '';
+  document.getElementById('ord-phone').value = '';
   document.getElementById('ord-note').value = '';
   document.getElementById('ord-lat').value = '';
   document.getElementById('ord-lng').value = '';
@@ -976,7 +1137,7 @@ window.clearAllOrders = async function() {
   await loadOrders();
 };
 
-// --- 9. ПАНЕЛЬ АДМИНИСТРАТОРА ---
+// --- 10. ПАНЕЛЬ АДМИНИСТРАТОРА ---
 async function loadUsersList() {
   const users = await sbRest('app_users?select=*&order=created_at.asc');
   const listEl = document.getElementById('admin-users-list');
@@ -1053,7 +1214,7 @@ function renderAdminLiveMonitor() {
   }).join('');
 }
 
-// --- 10. ГЕОКОДИРОВАНИЕ И ПОСТРОЕНИЕ МАРШРУТА С КОНЕЧНОЙ ТОЧКОЙ ---
+// --- 11. ГЕОКОДИРОВАНИЕ И ПОСТРОЕНИЕ МАРШРУТА С КОНЕЧНОЙ ТОЧКОЙ ---
 window.selectGeoCandidate = function(lat, lng, fullLabel) {
   document.getElementById('ord-lat').value = lat.toFixed(6);
   document.getElementById('ord-lng').value = lng.toFixed(6);
@@ -1290,7 +1451,7 @@ window.buildOptimalRoute = async function() {
           title: `Доставка №${ord.orderNum}: ${ord.address}`,
           subtitle: ord.note || 'Отдать заказ клиенту',
           note: '',
-          phone: '',
+          phone: ord.client_phone || '',
           lat: ord.lat,
           lng: ord.lng,
           done: false
@@ -1446,10 +1607,22 @@ function renderRouteStepsList() {
   const container = document.getElementById('route-steps-list');
   container.innerHTML = builtRouteSteps.map((st, idx) => {
     const isFinish = st.type === 'finish';
+    const isClient = st.type === 'client';
     const badgeClass = isFinish ? 'step-wh' : (st.type === 'warehouse' ? 'step-wh' : 'step-client');
     const badgeStyle = isFinish ? 'background:#f59e0b;' : '';
     const icon = isFinish ? '🏁' : (st.type === 'warehouse' ? '🏭' : '🏠');
-    const safePhone = (st.phone || '').replace(/'/g, "\\'");
+    const normPhone = normalizeUaPhone(st.phone);
+    const safePhone = normPhone.replace(/'/g, "\\'");
+
+    const contactRow = normPhone
+      ? `
+        <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:5px;">
+          <button type="button" class="wh-btn wh-btn-map" style="padding:4px 8px; font-size:11px;" onclick="window.openTelegramChat('${safePhone}')">✈️ Чат (${normPhone})</button>
+          ${isClient ? `<button type="button" class="wh-btn wh-btn-edit" style="padding:4px 8px; font-size:11px;" onclick="window.openRequisitesModal('${safePhone}')">💳 Реквизиты</button>` : ''}
+        </div>
+      `
+      : (isClient ? `<div style="margin-top:5px;"><button type="button" class="wh-btn wh-btn-edit" style="padding:4px 8px; font-size:11px;" onclick="window.openRequisitesModal('')">💳 Скопировать реквизиты ФОП</button></div>` : '');
+
     return `
       <div class="route-step ${st.done ? 'done' : ''}">
         <div class="step-num ${badgeClass}" style="${badgeStyle}">${isFinish ? '🏁' : idx + 1}</div>
@@ -1457,9 +1630,9 @@ function renderRouteStepsList() {
           <div class="step-title">${icon} ${st.title}</div>
           <div class="step-sub">${st.subtitle}</div>
           ${st.note ? `<div class="wh-note-badge" style="margin-top:4px;">🔑 ${st.note}</div>` : ''}
-          ${st.phone ? `<div style="font-size:12px; margin-top:4px; font-weight:600;">📞 <span style="user-select:all;-webkit-user-select:all;">${st.phone}</span> <button type="button" class="wh-copy-btn" style="padding:2px 6px;font-size:11px;" onclick="window.copyText('${safePhone}', this)">Копир.</button></div>` : ''}
+          ${contactRow}
           <div class="step-actions">
-            <button type="button" class="wh-btn wh-btn-nav" onclick="window.openExternalNav(${st.lat}, ${st.lng})">🧭 Точка в навигаторе</button>
+            <button type="button" class="wh-btn wh-btn-nav" onclick="window.openExternalNav(${st.lat}, ${st.lng})">🧭 В навигатор</button>
             <button type="button" class="wh-btn ${st.done ? 'wh-btn-edit' : 'wh-btn-map'}" onclick="window.toggleStepDone(${idx})">${st.done ? '↩️ Вернуть' : '✅ Выполнено'}</button>
           </div>
         </div>
@@ -1486,7 +1659,7 @@ function renderRouteStepsList() {
   }).join('');
 }
 
-// --- 11. ВСПОМОГАТЕЛЬНЫЕ UI-ФУНКЦИИ ---
+// --- 12. ВСПОМОГАТЕЛЬНЫЕ UI-ФУНКЦИИ ---
 function populateStartSelect() {
   const sel = document.getElementById('start-point-select');
   if (!sel) return;
