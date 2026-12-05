@@ -1375,9 +1375,9 @@ window.handleSafeAddressInput = function(rawVal) {
         const safeId = item.placeId.replace(/'/g, "\\'");
         const safeLabel = item.fullText.replace(', Україна', '').replace(', Украина', '').replace(/'/g, "\\'");
         return `
-          <div class="geo-sug-item" onclick="window.pickKyivPrediction('${safeId}', '${safeLabel}')">
-            <div style="font-weight:600; color:#111827;">${item.mainText}</div>
-            ${item.secondaryText ? `<div style="font-size:11px; color:#6b7280; margin-top:2px;">${item.secondaryText}</div>` : ''}
+          <div class="geo-sug-item" style="padding:10px 12px; border-bottom:1px solid rgba(128,128,128,0.2);" onclick="window.pickKyivPrediction('${safeId}', '${safeLabel}')">
+            <div style="font-weight:600; font-size:14px; color:var(--tg-theme-text-color, #ffffff);">${item.mainText}</div>
+            ${item.secondaryText ? `<div style="font-size:12px; color:var(--tg-theme-hint-color, #9ca3af); margin-top:2px;">${item.secondaryText}</div>` : ''}
           </div>
         `;
       }).join('');
