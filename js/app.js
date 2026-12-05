@@ -16,9 +16,13 @@ let selectedWhForOrder = new Set();
 let builtRouteSteps = [];
 let pickTarget = null;
 
-// Трекинг геопозиции водителя
+// Трекинг геопозиции водителя (watchPosition + страховочный таймер + WakeLock)
 let isGpsTracking = false;
-let gpsTimerId = null;
+let gpsWatchId = null;
+let gpsBackupTimerId = null;
+let lastSentTimestamp = 0;
+let lastKnownCoords = null;
+let wakeLockSentinel = null;
 
 // Google Maps объекты
 let gmap = null;
@@ -111,13 +115,11 @@ function applyRoleUI() {
   const roleNames = { admin: '👑 Админ', driver: '🚚 Водитель', manager: '💼 Менеджер' };
   document.getElementById('db-status-badge').textContent = roleNames[currentUser.role] || currentUser.role;
 
-  // Вкладку "Админ" показываем только администратору
   const adminTab = document.getElementById('tab-admin');
   if (adminTab) {
     adminTab.style.display = currentUser.role === 'admin' ? 'flex' : 'none';
   }
 
-  // Блок добавления нового склада скрываем для всех, кроме админа
   const whFormToggle = document.getElementById('form-title');
   if (whFormToggle) {
     const whFormCard = whFormToggle.closest('.card');
@@ -191,65 +193,148 @@ window.toggleGpsBroadcast = function() {
   }
 };
 
+async function requestScreenWakeLock() {
+  try {
+    if ('wakeLock' in navigator) {
+      wakeLockSentinel = await navigator.wakeLock.request('screen');
+    }
+  } catch (e) {
+    // Игнорируем, если WebView ограничивает WakeLock
+  }
+}
+
+function releaseScreenWakeLock() {
+  if (wakeLockSentinel) {
+    wakeLockSentinel.release().catch(() => {});
+    wakeLockSentinel = null;
+  }
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && isGpsTracking) {
+    requestScreenWakeLock();
+    forceSingleGpsRead(true);
+  }
+});
+
+async function pushCoordsToSupabase(lat, lng, speedMs) {
+  if (!currentUser) return;
+  const statusEl = document.getElementById('gps-status-text');
+  const speedKmh = speedMs && speedMs > 0 ? Math.round(speedMs * 3.6) : 0;
+
+  try {
+    // Используем ?on_conflict=driver_id для гарантированного UPSERT при каждом обновлении
+    await sbRest('driver_locations?on_conflict=driver_id', {
+      method: 'POST',
+      headers: {
+        'Prefer': 'resolution=merge-duplicates,return=minimal'
+      },
+      body: JSON.stringify([{
+        driver_id: currentUser.telegram_id,
+        driver_name: currentUser.full_name,
+        lat,
+        lng,
+        speed: speedKmh,
+        is_online: true,
+        updated_at: new Date().toISOString()
+      }])
+    });
+
+    lastSentTimestamp = Date.now();
+    if (statusEl) {
+      const time = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      statusEl.textContent = `В эфире • ${time} (${speedKmh} км/ч)`;
+    }
+  } catch (err) {
+    console.error('Ошибка отправки GPS:', err);
+    if (statusEl) {
+      statusEl.textContent = `Ошибка отправки GPS: ${err.message}`;
+    }
+  }
+}
+
+function forceSingleGpsRead(forcePush = false) {
+  if (!navigator.geolocation) return;
+  navigator.geolocation.getCurrentPosition(
+    (pos) => {
+      lastKnownCoords = pos.coords;
+      const now = Date.now();
+      const interval = Math.min(CONFIG.GPS_INTERVAL_MS || 10000, 10000);
+      if (forcePush || now - lastSentTimestamp >= interval - 1000) {
+        pushCoordsToSupabase(pos.coords.latitude, pos.coords.longitude, pos.coords.speed);
+      }
+    },
+    (err) => {
+      const statusEl = document.getElementById('gps-status-text');
+      if (statusEl && !lastKnownCoords) {
+        statusEl.textContent = `Ошибка GPS (${err.code}): проверь геолокацию`;
+      }
+    },
+    { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 }
+  );
+}
+
 function startGpsBroadcast() {
   if (!navigator.geolocation) {
     alert('Геолокация не поддерживается на этом устройстве.');
     return;
   }
+
   isGpsTracking = true;
+  lastSentTimestamp = 0;
   updateGpsUi();
-  sendCurrentGpsPosition();
-  gpsTimerId = setInterval(sendCurrentGpsPosition, CONFIG.GPS_INTERVAL_MS);
+  requestScreenWakeLock();
+
+  // 1. Мгновенная первая фиксация точки
+  forceSingleGpsRead(true);
+
+  // 2. Постоянная подписка watchPosition (срабатывает при каждом смещении автомобиля)
+  gpsWatchId = navigator.geolocation.watchPosition(
+    (pos) => {
+      lastKnownCoords = pos.coords;
+      const now = Date.now();
+      const minInterval = 8000; // Не чаще раза в 8 секунд, чтобы не спамить базу
+      if (now - lastSentTimestamp >= minInterval) {
+        pushCoordsToSupabase(pos.coords.latitude, pos.coords.longitude, pos.coords.speed);
+      }
+    },
+    (err) => {
+      console.warn('watchPosition warning:', err);
+    },
+    { enableHighAccuracy: true, maximumAge: 3000, timeout: 15000 }
+  );
+
+  // 3. Страховочный таймер раз в 12 секунд (если машина стоит на светофоре или watchPosition заснул)
+  gpsBackupTimerId = setInterval(() => {
+    if (!isGpsTracking) return;
+    const now = Date.now();
+    if (now - lastSentTimestamp >= 11000) {
+      forceSingleGpsRead(true);
+    }
+  }, 12000);
 }
 
 async function stopGpsBroadcast() {
   isGpsTracking = false;
-  if (gpsTimerId) clearInterval(gpsTimerId);
-  gpsTimerId = null;
+  if (gpsWatchId !== null) {
+    navigator.geolocation.clearWatch(gpsWatchId);
+    gpsWatchId = null;
+  }
+  if (gpsBackupTimerId) {
+    clearInterval(gpsBackupTimerId);
+    gpsBackupTimerId = null;
+  }
+  releaseScreenWakeLock();
   updateGpsUi();
 
   if (currentUser) {
-    await sbRest(`driver_locations?driver_id=eq.${currentUser.telegram_id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ is_online: false, updated_at: new Date().toISOString() })
-    });
-  }
-}
-
-function sendCurrentGpsPosition() {
-  navigator.geolocation.getCurrentPosition(
-    async (pos) => {
-      if (!currentUser) return;
-      const lat = pos.coords.latitude;
-      const lng = pos.coords.longitude;
-      const speedKmh = pos.coords.speed ? Math.round(pos.coords.speed * 3.6) : 0;
-
-      await sbRest('driver_locations', {
-        method: 'POST',
-        headers: { 'Prefer': 'resolution=merge-duplicates' },
-        body: JSON.stringify([{
-          driver_id: currentUser.telegram_id,
-          driver_name: currentUser.full_name,
-          lat,
-          lng,
-          speed: speedKmh,
-          is_online: true,
-          updated_at: new Date().toISOString()
-        }])
+    try {
+      await sbRest(`driver_locations?driver_id=eq.${currentUser.telegram_id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ is_online: false, updated_at: new Date().toISOString() })
       });
-
-      const statusEl = document.getElementById('gps-status-text');
-      if (statusEl) {
-        const time = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-        statusEl.textContent = `В эфире • обновлено в ${time} (${speedKmh} км/ч)`;
-      }
-    },
-    () => {
-      const statusEl = document.getElementById('gps-status-text');
-      if (statusEl) statusEl.textContent = 'Нет доступа к GPS — проверь разрешения';
-    },
-    { enableHighAccuracy: true, timeout: 10000 }
-  );
+    } catch (e) {}
+  }
 }
 
 function updateGpsUi() {
@@ -263,7 +348,7 @@ function updateGpsUi() {
     btn.className = 'wh-btn wh-btn-del';
     btn.style.marginLeft = '0';
     btn.textContent = '⏹️ Стоп';
-    statusEl.textContent = 'Определяю координаты...';
+    statusEl.textContent = 'Получаю спутники GPS...';
   } else {
     bar.classList.remove('live');
     btn.className = 'wh-btn wh-btn-map';
@@ -286,12 +371,12 @@ function renderDriversOnMap() {
 
   driverLocations.forEach(d => {
     if (!d.is_online) return;
-    const updatedTime = new Date(d.updated_at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+    const updatedTime = new Date(d.updated_at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
     const marker = new google.maps.Marker({
       position: { lat: d.lat, lng: d.lng },
       map: gmap,
       title: `🚚 ${d.driver_name}`,
-      label: { text: '🚚', fontSize: '18px' },
+      label: { text: '🚚', fontSize: '20px' },
       zIndex: 999
     });
     marker.addListener('click', () => {
@@ -633,9 +718,9 @@ window.addUserManually = async function() {
     return;
   }
 
-  await sbRest('app_users', {
+  await sbRest('app_users?on_conflict=telegram_id', {
     method: 'POST',
-    headers: { 'Prefer': 'resolution=merge-duplicates' },
+    headers: { 'Prefer': 'resolution=merge-duplicates,return=minimal' },
     body: JSON.stringify([{ telegram_id: tgId, full_name: name, role }])
   });
 
@@ -663,7 +748,7 @@ function renderAdminLiveMonitor() {
     return;
   }
   el.innerHTML = activeDrivers.map(d => {
-    const time = new Date(d.updated_at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+    const time = new Date(d.updated_at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
     return `
       <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 0; border-bottom:1px solid rgba(128,128,128,0.12);">
         <div>
