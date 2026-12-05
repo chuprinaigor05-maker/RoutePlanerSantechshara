@@ -155,16 +155,38 @@
       font-size: 12px;
       font-weight: 500;
     }
-    .wh-phone-line {
-      margin-top: 6px;
-      font-size: 13px;
-      font-weight: 600;
-      color: #059669;
+    .wh-phone-row {
+      margin-top: 8px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
     }
-    .wh-meta { font-size: 12px; color: var(--tg-theme-hint-color, #6b7280); margin-top: 5px; line-height: 1.4; }
+    .wh-phone-link {
+      font-size: 14px;
+      font-weight: 700;
+      color: #059669;
+      background: #10b98118;
+      padding: 5px 10px;
+      border-radius: 8px;
+      border: none;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .wh-copy-btn {
+      font-size: 12px;
+      padding: 5px 8px;
+      border-radius: 6px;
+      border: 1px solid rgba(128,128,128,0.25);
+      background: transparent;
+      color: var(--tg-theme-hint-color, #6b7280);
+      cursor: pointer;
+    }
+    .wh-meta { font-size: 12px; color: var(--tg-theme-hint-color, #6b7280); margin-top: 6px; line-height: 1.4; }
     .wh-actions { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; align-items: center; }
     .wh-btn {
-      padding: 6px 10px;
+      padding: 7px 10px;
       border-radius: 6px;
       font-size: 12px;
       border: none;
@@ -226,12 +248,10 @@
   <div class="screen" id="screen-warehouses">
     <div class="scroll-area" id="warehouses-scroll">
       
-      <!-- Поиск по складам -->
       <div class="search-box">
         <input type="text" id="wh-search" placeholder="🔍 Поиск склада, пароля или телефона..." oninput="renderWarehouses()">
       </div>
 
-      <!-- Форма добавления / редактирования склада -->
       <div class="card">
         <div class="card-header-toggle" onclick="toggleAddForm()">
           <span id="form-title">➕ Добавить новый склад</span>
@@ -245,7 +265,7 @@
           </div>
           <div class="input-group">
             <label>Телефон кладовщика (для звонка в 1 клик)</label>
-            <input type="tel" id="wh-phone" placeholder="+380671234567">
+            <input type="tel" id="wh-phone" placeholder="+380671234567 или 0671234567">
           </div>
           <div class="input-group">
             <label>Координаты ворот (Широта, Долгота)</label>
@@ -369,9 +389,64 @@
 
     warehouseMarkers.addTo(map);
 
-    function formatTelHref(phone) {
+    // Нормализация украинского номера для iOS и Android
+    function normalizePhone(phone) {
       if (!phone) return '';
-      return 'tel:' + phone.replace(/[^\d+]/g, '');
+      let digits = phone.replace(/[^\d+]/g, '');
+      if (digits.startsWith('0') && digits.length === 10) {
+        digits = '+38' + digits;
+      } else if (digits.startsWith('380') && !digits.startsWith('+')) {
+        digits = '+' + digits;
+      }
+      return digits;
+    }
+
+    // Универсальный звонок для iOS и Android внутри Telegram WebApp
+    function callPhone(rawPhone) {
+      const cleanPhone = normalizePhone(rawPhone);
+      if (!cleanPhone) return;
+      const telUrl = `tel:${cleanPhone}`;
+
+      if (tg.HapticFeedback) {
+        tg.HapticFeedback.impactOccurred('medium');
+      }
+
+      // На iOS и Android в Telegram WebApp лучше всего работает передача tel: в системный обработчик
+      try {
+        if (tg && typeof tg.openLink === 'function') {
+          tg.openLink(telUrl);
+        } else {
+          window.location.href = telUrl;
+        }
+      } catch (e) {
+        window.location.href = telUrl;
+      }
+
+      // Страховочный фолбэк для отдельных версий iOS WebView
+      setTimeout(() => {
+        window.location.href = telUrl;
+      }, 150);
+    }
+
+    // Копирование номера в буфер обмена
+    function copyPhone(rawPhone, btnEl) {
+      const cleanPhone = normalizePhone(rawPhone) || rawPhone;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(cleanPhone).then(() => {
+          const orig = btnEl.textContent;
+          btnEl.textContent = '✅ Скопировано';
+          setTimeout(() => { btnEl.textContent = orig; }, 1500);
+        });
+      }
+    }
+
+    function openExternalNav(lat, lng) {
+      const url = `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`;
+      if (tg && typeof tg.openLink === 'function') {
+        tg.openLink(url);
+      } else {
+        window.open(url, '_blank');
+      }
     }
 
     function switchTab(tab) {
@@ -510,12 +585,12 @@
       warehouseMarkers.clearLayers();
 
       warehouses.forEach(w => {
-        const telHref = formatTelHref(w.phone);
+        const safePhone = (w.phone || '').replace(/'/g, "\\'");
         const popupHtml = `
           <b>🏭 ${w.name}</b><br>
           ${w.note ? `<span style="color:#d97706;">🔑 ${w.note}</span><br>` : ''}
-          ${w.phone ? `<a href="${telHref}" style="display:inline-block;margin-top:6px;margin-right:8px;color:#059669;font-weight:600;">📞 ${w.phone}</a>` : ''}
-          <a href="https://www.google.com/maps/dir/?api=1&destination=${w.lat},${w.lng}" target="_blank" style="display:inline-block;margin-top:6px;color:#2563eb;font-weight:600;">🧭 Поехать</a>
+          ${w.phone ? `<button type="button" onclick="callPhone('${safePhone}')" style="margin-top:6px;margin-right:6px;padding:4px 8px;border:none;border-radius:6px;background:#10b981;color:#fff;font-weight:600;cursor:pointer;">📞 ${w.phone}</button>` : ''}
+          <button type="button" onclick="openExternalNav(${w.lat}, ${w.lng})" style="margin-top:6px;padding:4px 8px;border:none;border-radius:6px;background:#2563eb;color:#fff;font-weight:600;cursor:pointer;">🧭 Поехать</button>
         `;
         const marker = L.circleMarker([w.lat, w.lng], {
           radius: 8,
@@ -539,21 +614,26 @@
       }
 
       listEl.innerHTML = filtered.map(w => {
-        const telHref = formatTelHref(w.phone);
+        const safePhone = (w.phone || '').replace(/'/g, "\\'");
         return `
           <div class="wh-item">
             <div class="wh-header">
               <div class="wh-name">🏭 ${w.name}</div>
             </div>
             ${w.note ? `<div class="wh-note-badge">🔑 ${w.note}</div>` : ''}
-            ${w.phone ? `<div class="wh-phone-line">📞 ${w.phone}</div>` : ''}
+            ${w.phone ? `
+              <div class="wh-phone-row">
+                <button type="button" class="wh-phone-link" onclick="callPhone('${safePhone}')">📞 ${w.phone}</button>
+                <button type="button" class="wh-copy-btn" onclick="copyPhone('${safePhone}', this)">Копировать</button>
+              </div>
+            ` : ''}
             <div class="wh-meta">🌐 ${w.lat}, ${w.lng}</div>
             <div class="wh-actions">
-              ${w.phone ? `<a class="wh-btn wh-btn-call" href="${telHref}">📞 Позвонить</a>` : ''}
-              <button class="wh-btn wh-btn-map" onclick="focusWarehouse(${w.lat}, ${w.lng})">📍 Карта</button>
-              <a class="wh-btn wh-btn-nav" href="https://www.google.com/maps/dir/?api=1&destination=${w.lat},${w.lng}" target="_blank">🧭 Ехать</a>
-              <button class="wh-btn wh-btn-edit" onclick="editWarehouse(${w.id})">✏️ Изм.</button>
-              <button class="wh-btn wh-btn-del" onclick="deleteWarehouse(${w.id})">🗑️</button>
+              ${w.phone ? `<button type="button" class="wh-btn wh-btn-call" onclick="callPhone('${safePhone}')">📞 Позвонить</button>` : ''}
+              <button type="button" class="wh-btn wh-btn-map" onclick="focusWarehouse(${w.lat}, ${w.lng})">📍 Карта</button>
+              <button type="button" class="wh-btn wh-btn-nav" onclick="openExternalNav(${w.lat}, ${w.lng})">🧭 Ехать</button>
+              <button type="button" class="wh-btn wh-btn-edit" onclick="editWarehouse(${w.id})">✏️ Изм.</button>
+              <button type="button" class="wh-btn wh-btn-del" onclick="deleteWarehouse(${w.id})">🗑️</button>
             </div>
           </div>
         `;
