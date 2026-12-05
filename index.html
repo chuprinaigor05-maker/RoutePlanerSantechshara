@@ -3,17 +3,17 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Маршрутизатор доставок v2.2</title>
+  <title>Маршрутизатор доставок v2.3</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <link rel="stylesheet" href="./css/style.css">
 </head>
 <body>
 
   <div class="header">
-    <h1>🚚 Маршрутизатор v2.2</h1>
+    <h1>🚚 Маршрутизатор v2.3</h1>
     <div class="header-badges">
       <span class="badge badge-amber" id="db-status-badge">Загрузка...</span>
-      <span class="badge badge-blue" id="orders-count">Заказов: 0</span>
+      <span class="badge badge-blue" id="orders-count">Задач: 0</span>
     </div>
   </div>
 
@@ -30,11 +30,17 @@
         <button type="button" class="wh-btn wh-btn-map" id="gps-toggle-btn" onclick="window.toggleGpsBroadcast()">📡 Включить эфир</button>
       </div>
 
-      <!-- Форма добавления заказа в облачную БД -->
+      <!-- Форма добавления заказа или забора со склада -->
       <div class="card">
-        <div style="font-size:15px; font-weight:700; margin-bottom:10px;">➕ Добавить заказ на сегодня</div>
+        <div style="font-size:15px; font-weight:700; margin-bottom:10px;">➕ Добавить в план на сегодня</div>
+
+        <!-- Переключатель типа задачи -->
+        <div style="display:flex; gap:6px; margin-bottom:12px;">
+          <button type="button" id="mode-delivery-btn" class="btn btn-primary" style="padding:8px; font-size:12px;" onclick="window.setTaskMode('delivery')">🏠 Доставка клиенту</button>
+          <button type="button" id="mode-pickup-btn" class="btn btn-outline" style="padding:8px; font-size:12px;" onclick="window.setTaskMode('pickup')">🏭 Забор со склада (на завтра)</button>
+        </div>
         
-        <div class="input-group">
+        <div class="input-group" id="client-address-group">
           <label>Адрес клиента (Киев или область)</label>
           <div class="coords-row">
             <input type="text" id="ord-address" placeholder="Например: Ирпень, Соборная 105" onkeydown="if(event.key==='Enter') window.geocodeClientAddress()">
@@ -48,21 +54,21 @@
         </div>
 
         <div class="input-group">
-          <label>Комментарий / № заказа / телефон клиента</label>
+          <label id="ord-note-label">Комментарий / № заказа / телефон клиента</label>
           <input type="text" id="ord-note" placeholder="Заказ №4521, 067..., этаж, код домофона">
         </div>
 
         <div class="input-group">
-          <label>С каких складов нужно собрать товар?</label>
+          <label id="ord-wh-label">С каких складов нужно собрать товар?</label>
           <input type="text" id="ord-wh-filter" placeholder="Быстрый фильтр складов..." style="margin-bottom:6px; padding:7px 10px; font-size:13px;" oninput="window.renderOrderWarehouseChips()">
           <div class="wh-selector-grid" id="ord-wh-chips"></div>
         </div>
 
-        <button type="button" class="btn btn-primary" onclick="window.addOrder()">Добавить заказ в базу</button>
+        <button type="button" class="btn btn-primary" id="add-order-submit-btn" onclick="window.addOrder()">Добавить заказ в базу</button>
       </div>
 
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-        <span class="section-title" style="margin:0;">📋 Заказы на сегодня (<span id="ord-list-count">0</span>)</span>
+        <span class="section-title" style="margin:0;">📋 Задачи на сегодня (<span id="ord-list-count">0</span>)</span>
         <button type="button" class="wh-btn wh-btn-del" onclick="window.clearAllOrders()" id="clear-orders-btn" style="display:none;">Очистить всё</button>
       </div>
       <div id="orders-list"></div>
@@ -76,149 +82,6 @@
           <div class="input-group" style="margin-bottom:10px;">
             <label>Конечная остановка (куда вернуться в конце смены)</label>
             <select id="end-point-select">
-              <option value="none">🏁 Закончить на последнем клиенте</option>
+              <option value="none">🏁 Закончить на последней точке</option>
               <option value="home">🏠 Дом (Оболонь • 50.5015, 30.4948)</option>
-              <option value="office">🏢 Офис (50.4738, 30.5880)</option>
-            </select>
-          </div>
-          <button type="button" class="btn btn-success" onclick="window.buildOptimalRoute()" id="build-btn">🚀 Построить оптимальный маршрут</button>
-        </div>
-      </div>
-
-      <div id="route-result-container" style="display:none; margin-top:14px;">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-          <span class="section-title" style="margin:0;">🧭 Активный маршрут (<span id="route-stats-inline"></span>)</span>
-          <button type="button" class="wh-btn wh-btn-map" onclick="window.switchTab('map')">На карту 🗺️</button>
-        </div>
-        <div id="route-steps-list"></div>
-        <div id="gmaps-links-container" style="margin-top:10px; display:flex; flex-direction:column; gap:8px;"></div>
-      </div>
-
-    </div>
-  </div>
-
-  <!-- ЭКРАН 2: GOOGLE КАРТА -->
-  <div class="screen" id="screen-map">
-    <div class="pick-banner" id="pick-banner">
-      <span id="pick-banner-text">📍 Кликни на точку на карте</span>
-      <button type="button" class="pick-cancel" onclick="window.cancelPickMode()">Отмена</button>
-    </div>
-
-    <div class="map-top-controls" id="map-controls">
-      <button type="button" class="map-pill-btn" id="traffic-btn" onclick="window.toggleTraffic()">🚦 Пробки</button>
-      <button type="button" class="map-pill-btn" id="maptype-btn" onclick="window.toggleMapType()">🛰️ Спутник</button>
-    </div>
-
-    <div id="map"></div>
-
-    <div class="route-summary-bar" id="route-summary-bar">
-      <div>
-        <div style="font-weight:700;" id="map-route-stats">Маршрут построен</div>
-        <div style="font-size:11px; color:#6b7280;">Синие — склады, Зеленые — клиенты, 🏁 — финиш</div>
-      </div>
-      <button type="button" class="wh-btn wh-btn-nav" onclick="window.switchTab('orders')">К списку 📋</button>
-    </div>
-  </div>
-
-  <!-- ЭКРАН 3: ОБЩАЯ БАЗА СКЛАДОВ -->
-  <div class="screen" id="screen-warehouses">
-    <div class="scroll-area" id="warehouses-scroll">
-      <div class="search-box">
-        <input type="text" id="wh-search" placeholder="🔍 Поиск склада, пароля или телефона..." oninput="window.renderWarehousesList()">
-      </div>
-
-      <div class="card">
-        <div class="card-header-toggle" onclick="window.toggleAddForm()">
-          <span id="form-title">➕ Добавить новый склад</span>
-          <span id="form-arrow">▼</span>
-        </div>
-        <div class="form-body" id="add-form-body">
-          <input type="hidden" id="wh-edit-id" value="">
-          <div class="input-group">
-            <label>Название склада</label>
-            <input type="text" id="wh-name" placeholder="Название склада">
-          </div>
-          <div class="input-group">
-            <label>Телефон кладовщика</label>
-            <input type="tel" id="wh-phone" placeholder="+380671234567">
-          </div>
-          <div class="input-group">
-            <label>Координаты ворот (Широта, Долгота)</label>
-            <div class="coords-row">
-              <input type="text" id="wh-coords" placeholder="50.4501, 30.5234">
-              <button type="button" class="btn btn-secondary" style="width: auto; white-space: nowrap; padding: 10px 12px;" onclick="window.startPickMode('warehouse')">📍 На карте</button>
-            </div>
-          </div>
-          <div class="input-group">
-            <label>Примечание / пароль на охране / ворота</label>
-            <input type="text" id="wh-note" placeholder="Пароль на КПП, график, ворота...">
-          </div>
-          <div class="form-actions">
-            <button type="button" class="btn btn-primary" id="save-wh-btn" onclick="window.saveWarehouse()">Сохранить в облако</button>
-            <button type="button" class="btn btn-outline" id="cancel-edit-btn" style="display:none; width:auto; padding:0 14px;" onclick="window.resetWhForm()">Отмена</button>
-          </div>
-        </div>
-      </div>
-
-      <div id="warehouses-list"></div>
-    </div>
-  </div>
-
-  <!-- ЭКРАН 4: ПАНЕЛЬ АДМИНИСТРАТОРА -->
-  <div class="screen" id="screen-admin">
-    <div class="scroll-area">
-      <div class="card">
-        <div style="font-size:15px; font-weight:700; margin-bottom:8px;">📡 Живой мониторинг машин</div>
-        <div id="admin-live-drivers"></div>
-      </div>
-
-      <div class="card">
-        <div style="font-size:15px; font-weight:700; margin-bottom:8px;">👥 Выдать доступ менеджеру / водителю</div>
-        <div class="input-group">
-          <label>Telegram ID сотрудника (можно узнать через @userinfobot)</label>
-          <input type="number" id="admin-new-tgid" placeholder="Например: 123456789">
-        </div>
-        <div class="input-group">
-          <label>Имя сотрудника</label>
-          <input type="text" id="admin-new-name" placeholder="Менеджер Олена">
-        </div>
-        <div class="input-group">
-          <label>Роль в системе</label>
-          <select id="admin-new-role">
-            <option value="manager">💼 Менеджер (добавление заказов и просмотр карты)</option>
-            <option value="driver">🚚 Водитель (маршруты и трансляция GPS)</option>
-            <option value="admin">👑 Администратор (полный доступ)</option>
-          </select>
-        </div>
-        <button type="button" class="btn btn-primary" onclick="window.addUserManually()">Сохранить сотрудника</button>
-      </div>
-
-      <div class="section-title">📋 Зарегистрированные пользователи</div>
-      <div id="admin-users-list"></div>
-    </div>
-  </div>
-
-  <!-- НИЖНЯЯ ПАНЕЛЬ НАВИГАЦИИ -->
-  <div class="tab-bar">
-    <button type="button" class="tab-btn active" id="tab-orders" onclick="window.switchTab('orders')">
-      <span class="tab-icon">📦</span>
-      <span>Заказы</span>
-    </button>
-    <button type="button" class="tab-btn" id="tab-map" onclick="window.switchTab('map')">
-      <span class="tab-icon">🗺️</span>
-      <span>Карта</span>
-    </button>
-    <button type="button" class="tab-btn" id="tab-warehouses" onclick="window.switchTab('warehouses')">
-      <span class="tab-icon">🏭</span>
-      <span>Склады (<span id="wh-count-tab">0</span>)</span>
-    </button>
-    <button type="button" class="tab-btn" id="tab-admin" style="display:none;" onclick="window.switchTab('admin')">
-      <span class="tab-icon">👑</span>
-      <span>Админ</span>
-    </button>
-  </div>
-
-  <script type="module" src="./js/app.js?v=220"></script>
-  <script async defer src="https://maps.googleapis.com/maps/api/js?key=AIzaSyDD7_sEBPN1Lc3m6uGGIecmgvWyT-Io4fg&language=ru&region=UA&callback=initGoogleMap"></script>
-</body>
-</html>
+              <option
