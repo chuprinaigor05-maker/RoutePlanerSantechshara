@@ -4,9 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>Маршрутизатор доставок</title>
-  <!-- Подключаем официальный SDK Telegram -->
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <!-- Подключаем карту Leaflet -->
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <style>
@@ -26,6 +24,7 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
+      z-index: 10;
     }
     .header h1 { font-size: 16px; font-weight: 600; }
     .badge {
@@ -36,62 +35,399 @@
       color: #10b981;
       font-weight: 600;
     }
+
+    /* Экраны */
+    .screen { flex: 1; display: none; flex-direction: column; overflow: hidden; position: relative; }
+    .screen.active { display: flex; }
+
     #map { flex: 1; width: 100%; z-index: 1; }
-    .bottom-panel {
-      padding: 12px 16px;
-      background-color: var(--tg-theme-bg-color, #ffffff);
-      border-top: 1px solid rgba(128,128,128,0.15);
+
+    /* Плашка режима выбора точки */
+    .pick-banner {
+      display: none;
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      right: 10px;
+      background: #2563eb;
+      color: #fff;
+      padding: 10px 14px;
+      border-radius: 10px;
       font-size: 13px;
-      color: var(--tg-theme-hint-color, #6b7280);
-      text-align: center;
+      font-weight: 500;
+      z-index: 1000;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+      justify-content: space-between;
+      align-items: center;
     }
+    .pick-banner.active { display: flex; }
+    .pick-cancel {
+      background: rgba(255,255,255,0.2);
+      border: none;
+      color: #fff;
+      padding: 4px 10px;
+      border-radius: 6px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    /* Вкладка складов */
+    .scroll-area {
+      flex: 1;
+      overflow-y: auto;
+      padding: 14px 16px;
+    }
+    .card {
+      background-color: var(--tg-theme-secondary-bg-color, #f9fafb);
+      border: 1px solid rgba(128,128,128,0.18);
+      border-radius: 12px;
+      padding: 14px;
+      margin-bottom: 12px;
+    }
+    .card-title { font-size: 15px; font-weight: 600; margin-bottom: 8px; }
+    .input-group { margin-bottom: 10px; }
+    .input-group label { display: block; font-size: 12px; color: var(--tg-theme-hint-color, #6b7280); margin-bottom: 4px; }
+    input, textarea {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid rgba(128,128,128,0.25);
+      background-color: var(--tg-theme-bg-color, #ffffff);
+      color: var(--tg-theme-text-color, #111827);
+      font-size: 14px;
+    }
+    .coords-row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    .btn {
+      width: 100%;
+      padding: 11px;
+      border-radius: 10px;
+      border: none;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 6px;
+    }
+    .btn-primary {
+      background-color: var(--tg-theme-button-color, #2563eb);
+      color: var(--tg-theme-button-text-color, #ffffff);
+    }
+    .btn-secondary {
+      background-color: rgba(37, 99, 235, 0.12);
+      color: #2563eb;
+    }
+    .btn-outline {
+      background: transparent;
+      border: 1px solid rgba(128,128,128,0.3);
+      color: var(--tg-theme-text-color, #111827);
+      padding: 8px;
+      font-size: 12px;
+    }
+
+    /* Карточка сохраненного склада */
+    .wh-item {
+      background-color: var(--tg-theme-secondary-bg-color, #f9fafb);
+      border: 1px solid rgba(128,128,128,0.18);
+      border-radius: 12px;
+      padding: 12px 14px;
+      margin-bottom: 10px;
+    }
+    .wh-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+    .wh-name { font-size: 15px; font-weight: 600; }
+    .wh-meta { font-size: 12px; color: var(--tg-theme-hint-color, #6b7280); margin-top: 4px; line-height: 1.4; }
+    .wh-actions { display: flex; gap: 8px; margin-top: 10px; }
+    .wh-btn {
+      padding: 5px 10px;
+      border-radius: 6px;
+      font-size: 12px;
+      border: none;
+      cursor: pointer;
+      font-weight: 500;
+    }
+    .wh-btn-map { background: #10b98120; color: #059669; }
+    .wh-btn-del { background: #ef444420; color: #dc2626; margin-left: auto; }
+
+    /* Нижняя навигация */
+    .tab-bar {
+      display: flex;
+      background-color: var(--tg-theme-secondary-bg-color, #f3f4f6);
+      border-top: 1px solid rgba(128,128,128,0.15);
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
+    .tab-btn {
+      flex: 1;
+      padding: 10px 0;
+      border: none;
+      background: none;
+      color: var(--tg-theme-hint-color, #6b7280);
+      font-size: 12px;
+      font-weight: 600;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      cursor: pointer;
+    }
+    .tab-btn.active { color: var(--tg-theme-button-color, #2563eb); }
+    .tab-icon { font-size: 18px; }
+    .backup-row { display: flex; gap: 8px; margin-bottom: 14px; }
   </style>
 </head>
 <body>
 
   <div class="header">
     <h1>🚚 Маршрутизатор</h1>
-    <span class="badge" id="user-badge">Telegram OK</span>
+    <span class="badge" id="wh-count">Складов: 0</span>
   </div>
 
-  <div id="map"></div>
+  <!-- ЭКРАН 1: КАРТА -->
+  <div class="screen active" id="screen-map">
+    <div class="pick-banner" id="pick-banner">
+      <span>📍 Кликни на ворота склада на карте</span>
+      <button class="pick-cancel" onclick="cancelPickMode()">Отмена</button>
+    </div>
+    <div id="map"></div>
+  </div>
 
-  <div class="bottom-panel" id="coords-info">
-    Нажми в любое место карты, чтобы проверить координаты
+  <!-- ЭКРАН 2: БАЗА СКЛАДОВ -->
+  <div class="screen" id="screen-warehouses">
+    <div class="scroll-area">
+      
+      <!-- Форма добавления -->
+      <div class="card">
+        <div class="card-title">➕ Новый склад</div>
+        <div class="input-group">
+          <label>Название (например: Склад Гермес)</label>
+          <input type="text" id="wh-name" placeholder="Название склада">
+        </div>
+        <div class="input-group">
+          <label>Адрес / ориентир</label>
+          <input type="text" id="wh-address" placeholder="Улица, номер, промзона">
+        </div>
+        <div class="input-group">
+          <label>Точные координаты ворот (Широта, Долгота)</label>
+          <div class="coords-row">
+            <input type="text" id="wh-coords" placeholder="50.4501, 30.5234">
+            <button class="btn btn-secondary" style="width: auto; white-space: nowrap; padding: 10px 12px;" onclick="startPickMode()">📍 На карте</button>
+          </div>
+        </div>
+        <div class="input-group">
+          <label>График, телефон, заезд (необязательно)</label>
+          <input type="text" id="wh-note" placeholder="09:00-18:00, ворота №2, тел...">
+        </div>
+        <button class="btn btn-primary" onclick="saveWarehouse()">Сохранить склад в базу</button>
+      </div>
+
+      <!-- Кнопки резервной копии -->
+      <div class="backup-row">
+        <button class="btn btn-outline" onclick="exportWarehouses()">📤 Экспорт базы</button>
+        <button class="btn btn-outline" onclick="document.getElementById('import-file').click()">📥 Импорт базы</button>
+        <input type="file" id="import-file" accept=".json" style="display:none" onchange="importWarehouses(event)">
+      </div>
+
+      <!-- Список складов -->
+      <div id="warehouses-list"></div>
+
+    </div>
+  </div>
+
+  <!-- НИЖНЯЯ ПАНЕЛЬ -->
+  <div class="tab-bar">
+    <button class="tab-btn active" id="tab-map" onclick="switchTab('map')">
+      <span class="tab-icon">🗺️</span>
+      <span>Карта</span>
+    </button>
+    <button class="tab-btn" id="tab-warehouses" onclick="switchTab('warehouses')">
+      <span class="tab-icon">🏭</span>
+      <span>Склады</span>
+    </button>
   </div>
 
   <script>
-    // 1. Инициализация Telegram WebApp
     const tg = window.Telegram.WebApp;
     tg.ready();
-    tg.expand(); // Разворачиваем на весь экран
+    tg.expand();
 
-    // Приветствие пользователя из данных ТГ
-    const user = tg.initDataUnsafe?.user;
-    if (user && user.first_name) {
-      document.getElementById('user-badge').textContent = `Привет, ${user.first_name}`;
-    }
+    const STORAGE_KEY = 'delivery_warehouses_v1';
+    let warehouses = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+    let isPickMode = false;
+    let warehouseMarkers = L.layerGroup();
 
-    // 2. Инициализация карты (центр — Киев)
+    // Инициализация карты
     const map = L.map('map', { zoomControl: false }).setView([50.4501, 30.5234], 11);
-
     L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
       attribution: '&copy; OpenStreetMap &copy; CARTO',
       maxZoom: 19
     }).addTo(map);
+    warehouseMarkers.addTo(map);
 
-    // Тестовый маркер при клике по карте
-    let testMarker = null;
+    // Переключение вкладок
+    function switchTab(tab) {
+      document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+      
+      document.getElementById(`screen-${tab}`).classList.add('active');
+      document.getElementById(`tab-${tab}`).classList.add('active');
+
+      if (tab === 'map') {
+        setTimeout(() => map.invalidateSize(), 100);
+      }
+    }
+
+    // Режим выбора точки на карте
+    function startPickMode() {
+      isPickMode = true;
+      document.getElementById('pick-banner').classList.add('active');
+      switchTab('map');
+    }
+
+    function cancelPickMode() {
+      isPickMode = false;
+      document.getElementById('pick-banner').classList.remove('active');
+      switchTab('warehouses');
+    }
+
     map.on('click', function(e) {
+      if (!isPickMode) return;
       const lat = e.latlng.lat.toFixed(5);
       const lng = e.latlng.lng.toFixed(5);
-      
-      if (testMarker) map.removeLayer(testMarker);
-      testMarker = L.marker([lat, lng]).addTo(map);
-      
-      document.getElementById('coords-info').innerHTML = `Выбрана точка: <b>${lat}, ${lng}</b>`;
-      if (tg.HapticFeedback) tg.HapticFeedback.impactOccurred('light');
+      document.getElementById('wh-coords').value = `${lat}, ${lng}`;
+      if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+      cancelPickMode();
     });
+
+    // Сохранение склада
+    function saveWarehouse() {
+      const name = document.getElementById('wh-name').value.trim();
+      const address = document.getElementById('wh-address').value.trim();
+      const coordsRaw = document.getElementById('wh-coords').value.trim();
+      const note = document.getElementById('wh-note').value.trim();
+
+      if (!name || !coordsRaw) {
+        tg.showAlert ? tg.showAlert('Укажи название склада и выбери точку на карте!') : alert('Укажи название и координаты!');
+        return;
+      }
+
+      const parts = coordsRaw.split(',').map(s => parseFloat(s.trim()));
+      if (parts.length !== 2 || isNaN(parts[0]) || isNaN(parts[1])) {
+        tg.showAlert ? tg.showAlert('Неверный формат координат. Выбери точку кнопкой «На карте».') : alert('Неверные координаты');
+        return;
+      }
+
+      warehouses.push({
+        id: Date.now(),
+        name,
+        address,
+        lat: parts[0],
+        lng: parts[1],
+        note
+      });
+
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(warehouses));
+      
+      // Очистка полей
+      document.getElementById('wh-name').value = '';
+      document.getElementById('wh-address').value = '';
+      document.getElementById('wh-coords').value = '';
+      document.getElementById('wh-note').value = '';
+
+      if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+      renderWarehouses();
+    }
+
+    // Удаление склада
+    function deleteWarehouse(id) {
+      warehouses = warehouses.filter(w => w.id !== id);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(warehouses));
+      renderWarehouses();
+    }
+
+    // Показать склад на карте
+    function focusWarehouse(lat, lng) {
+      switchTab('map');
+      map.setView([lat, lng], 16);
+    }
+
+    // Отрисовка списка и маркеров
+    function renderWarehouses() {
+      document.getElementById('wh-count').textContent = `Складов: ${warehouses.length}`;
+      const listEl = document.getElementById('warehouses-list');
+      warehouseMarkers.clearLayers();
+
+      if (warehouses.length === 0) {
+        listEl.innerHTML = '<div style="text-align:center; color:#888; font-size:13px; padding:20px;">База складов пока пуста. Добавь первый склад выше.</div>';
+        return;
+      }
+
+      listEl.innerHTML = warehouses.map(w => {
+        // Добавляем синий маркер на карту
+        const marker = L.circleMarker([w.lat, w.lng], {
+          radius: 8,
+          fillColor: '#2563eb',
+          color: '#ffffff',
+          weight: 2,
+          fillOpacity: 0.9
+        }).bindPopup(`<b>🏭 ${w.name}</b><br>${w.address || ''}<br><small>${w.note || ''}</small>`);
+        warehouseMarkers.addLayer(marker);
+
+        return `
+          <div class="wh-item">
+            <div class="wh-header">
+              <div class="wh-name">🏭 ${w.name}</div>
+            </div>
+            <div class="wh-meta">
+              ${w.address ? `📍 ${w.address}<br>` : ''}
+              ${w.note ? `ℹ️ ${w.note}<br>` : ''}
+              🌐 ${w.lat}, ${w.lng}
+            </div>
+            <div class="wh-actions">
+              <button class="wh-btn wh-btn-map" onclick="focusWarehouse(${w.lat}, ${w.lng})">Показать на карте</button>
+              <button class="wh-btn wh-btn-del" onclick="deleteWarehouse(${w.id})">Удалить</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    // Экспорт в JSON
+    function exportWarehouses() {
+      const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(warehouses, null, 2));
+      const dlAnchor = document.createElement('a');
+      dlAnchor.setAttribute("href", dataStr);
+      dlAnchor.setAttribute("download", "warehouses_backup.json");
+      document.body.appendChild(dlAnchor);
+      dlAnchor.click();
+      dlAnchor.remove();
+    }
+
+    // Импорт из JSON
+    function importWarehouses(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = function(e) {
+        try {
+          const imported = JSON.parse(e.target.result);
+          if (Array.isArray(imported)) {
+            warehouses = imported;
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(warehouses));
+            renderWarehouses();
+            alert('База складов успешно загружена!');
+          }
+        } catch (err) {
+          alert('Ошибка чтения файла.');
+        }
+      };
+      reader.readAsText(file);
+    }
+
+    renderWarehouses();
   </script>
 </body>
 </html>
