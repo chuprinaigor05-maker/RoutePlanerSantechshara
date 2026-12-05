@@ -14,6 +14,9 @@ let orders = [];
 let driverLocations = [];
 let selectedWhForOrder = new Set();
 let builtRouteSteps = [];
+let activeRouteStart = null;
+let activeRouteStats = "";
+let activeRouteDate = null;
 let pickTarget = null;
 let nearbyRadiusKm = 10;
 
@@ -144,7 +147,7 @@ function setupRealtimeSubscriptions() {
   }
 }
 
-// --- 3. ИНИЦИАЛИЗАЦИЯ GOOGLE MAPS (ЗАЩИТА ОТ RACE CONDITION) ---
+// --- 3. ИНИЦИАЛИЗАЦИЯ GOOGLE MAPS ---
 function createGoogleMapInstance() {
   if (gmap) return;
   if (!window.google || !window.google.maps) return;
@@ -195,13 +198,15 @@ function createGoogleMapInstance() {
 
   renderWarehousesOnMap();
   renderDriversOnMap();
+  if (activeRouteStart && builtRouteSteps.length > 0) {
+    drawRouteOnMapAndList(activeRouteStart, builtRouteSteps, false);
+  }
 }
 
 window.initGoogleMap = function() {
   createGoogleMapInstance();
 };
 
-// Если SDK Google Maps загрузился раньше app.js — инициализируем сразу
 if (window.google && window.google.maps) {
   createGoogleMapInstance();
 } else {
@@ -213,9 +218,82 @@ if (window.google && window.google.maps) {
   }, 300);
 }
 
-// --- 4. ПОПУТНЫЕ СКЛАДЫ ПО ПУТИ ВОДИТЕЛЯ (ДЛЯ МЕНЕДЖЕРА) ---
+// --- 4. СИНХРОНИЗАЦИЯ МАРШРУТА С ОБЛАКОМ (ЧТОБЫ МЕНЕДЖЕР ВИДЕЛ ВСЕ ТОЧКИ) ---
+async function syncRouteToCloud() {
+  if (!currentUser) return;
+  const routePayload = builtRouteSteps.length > 0
+    ? {
+        date: todayStr,
+        start: activeRouteStart,
+        steps: builtRouteSteps,
+        stats: activeRouteStats,
+        updatedAt: new Date().toISOString()
+      }
+    : null;
+
+  try {
+    const existing = driverLocations.find(d => Number(d.driver_id) === Number(currentUser.telegram_id));
+    if (existing) {
+      await sbRest(`driver_locations?driver_id=eq.${currentUser.telegram_id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ route_data: routePayload })
+      });
+    } else if (activeRouteStart) {
+      await sbRest('driver_locations?on_conflict=driver_id', {
+        method: 'POST',
+        headers: { 'Prefer': 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify([{
+          driver_id: currentUser.telegram_id,
+          driver_name: currentUser.full_name,
+          lat: lastKnownCoords ? lastKnownCoords.latitude : activeRouteStart.lat,
+          lng: lastKnownCoords ? lastKnownCoords.longitude : activeRouteStart.lng,
+          speed: 0,
+          is_online: isGpsTracking,
+          route_data: routePayload,
+          updated_at: new Date().toISOString()
+        }])
+      });
+    }
+  } catch (err) {
+    console.warn('Не удалось синхронизировать маршрут (проверь колонку route_data):', err);
+  }
+}
+
+function hydrateSharedRouteFromDrivers() {
+  // Находим запись с актуальным маршрутом на сегодня
+  const driverWithRoute = driverLocations.find(
+    d => d.route_data && d.route_data.date === todayStr && Array.isArray(d.route_data.steps) && d.route_data.steps.length > 0
+  );
+
+  if (driverWithRoute) {
+    const rd = driverWithRoute.route_data;
+    builtRouteSteps = rd.steps;
+    activeRouteStart = rd.start || CONFIG.DEFAULT_START;
+    activeRouteStats = rd.stats || '';
+    activeRouteDate = rd.date;
+
+    if (activeRouteStats) {
+      document.getElementById('route-stats-inline').textContent = activeRouteStats;
+      document.getElementById('map-route-stats').textContent = activeRouteStats;
+    }
+    document.getElementById('route-summary-bar').classList.add('active');
+    document.getElementById('route-result-container').style.display = 'block';
+    renderRouteStepsList();
+    drawRouteOnMapAndList(activeRouteStart, builtRouteSteps, false);
+  } else if (activeRouteDate === todayStr) {
+    // Маршрут был очищен
+    builtRouteSteps = [];
+    activeRouteStart = null;
+    activeRouteStats = '';
+    clearRouteOverlays();
+    document.getElementById('route-result-container').style.display = 'none';
+    document.getElementById('route-summary-bar').classList.remove('active');
+  }
+}
+
+// --- 5. ПОПУТНЫЕ СКЛАДЫ ПО ПУТИ ВОДИТЕЛЯ (ДЛЯ МЕНЕДЖЕРА) ---
 function getNextTargetForDriver(driverLat, driverLng) {
-  const nextStep = builtRouteSteps.find(st => !st.done);
+  const nextStep = builtRouteSteps.find(st => !st.done && st.type !== 'finish');
   if (nextStep) {
     return { lat: nextStep.lat, lng: nextStep.lng, title: nextStep.title };
   }
@@ -331,7 +409,7 @@ function buildDriverPopupHtml(driver) {
 
   const targetBlock = nextTarget
     ? `<div style="font-size:11px; color:#059669; background:#10b98115; padding:4px 7px; border-radius:6px; margin-top:5px;">🎯 Следующая точка: <b>${nextTarget.title}</b></div>`
-    : `<div style="font-size:11px; color:#6b7280; margin-top:4px;">Активных заказов в маршруте пока нет — показаны все базы рядом</div>`;
+    : `<div style="font-size:11px; color:#6b7280; margin-top:4px;">Активных точек маршрута пока нет — показаны все базы рядом</div>`;
 
   const listHtml = list.length > 0
     ? list.map(w => {
@@ -395,7 +473,7 @@ window.createOrderFromEnRouteWarehouse = function(warehouseId) {
   if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
 };
 
-// --- 5. ЖИВАЯ ТРАНСЛЯЦИЯ ГЕОПОЗИЦИИ ВОДИТЕЛЯ ---
+// --- 6. ЖИВАЯ ТРАНСЛЯЦИЯ ГЕОПОЗИЦИИ ВОДИТЕЛЯ ---
 window.toggleGpsBroadcast = function() {
   if (isGpsTracking) stopGpsBroadcast();
   else startGpsBroadcast();
@@ -428,19 +506,32 @@ async function pushCoordsToSupabase(lat, lng, speedMs) {
   const statusEl = document.getElementById('gps-status-text');
   const speedKmh = speedMs && speedMs > 0 ? Math.round(speedMs * 3.6) : 0;
 
+  const routePayload = builtRouteSteps.length > 0
+    ? {
+        date: todayStr,
+        start: activeRouteStart,
+        steps: builtRouteSteps,
+        stats: activeRouteStats,
+        updatedAt: new Date().toISOString()
+      }
+    : undefined;
+
+  const record = {
+    driver_id: currentUser.telegram_id,
+    driver_name: currentUser.full_name,
+    lat,
+    lng,
+    speed: speedKmh,
+    is_online: true,
+    updated_at: new Date().toISOString(),
+    ...(routePayload !== undefined ? { route_data: routePayload } : {})
+  };
+
   try {
     await sbRest('driver_locations?on_conflict=driver_id', {
       method: 'POST',
       headers: { 'Prefer': 'resolution=merge-duplicates,return=minimal' },
-      body: JSON.stringify([{
-        driver_id: currentUser.telegram_id,
-        driver_name: currentUser.full_name,
-        lat,
-        lng,
-        speed: speedKmh,
-        is_online: true,
-        updated_at: new Date().toISOString()
-      }])
+      body: JSON.stringify([record])
     });
 
     lastSentTimestamp = Date.now();
@@ -555,6 +646,7 @@ async function loadDriverLocations() {
   driverLocations = data || [];
   renderDriversOnMap();
   renderAdminLiveMonitor();
+  hydrateSharedRouteFromDrivers();
 }
 
 function renderDriversOnMap() {
@@ -579,7 +671,7 @@ function renderDriversOnMap() {
   });
 }
 
-// --- 6. РАБОТА СО СКЛАДАМИ В SUPABASE ---
+// --- 7. РАБОТА СО СКЛАДАМИ В SUPABASE ---
 async function loadWarehouses() {
   const data = await sbRest('warehouses?select=*&order=id.asc');
   warehouses = data || [];
@@ -755,7 +847,7 @@ window.deleteWarehouse = async function(id) {
   }
 };
 
-// --- 7. РАБОТА С ЗАКАЗАМИ В SUPABASE ---
+// --- 8. РАБОТА С ЗАКАЗАМИ В SUPABASE ---
 async function loadOrders() {
   const data = await sbRest(`orders?delivery_date=eq.${todayStr}&select=*&order=created_at.asc`);
   orders = data || [];
@@ -862,16 +954,19 @@ window.deleteOrder = async function(id) {
 };
 
 window.clearAllOrders = async function() {
-  if (!confirm('Удалить все заказы за сегодня из общей базы?')) return;
+  if (!confirm('Удалить все заказы за сегодня и очистить маршрут?')) return;
   await sbRest(`orders?delivery_date=eq.${todayStr}`, { method: 'DELETE' });
   builtRouteSteps = [];
+  activeRouteStart = null;
+  activeRouteStats = '';
   clearRouteOverlays();
   document.getElementById('route-result-container').style.display = 'none';
   document.getElementById('route-summary-bar').classList.remove('active');
+  await syncRouteToCloud();
   await loadOrders();
 };
 
-// --- 8. ПАНЕЛЬ АДМИНИСТРАТОРА ---
+// --- 9. ПАНЕЛЬ АДМИНИСТРАТОРА ---
 async function loadUsersList() {
   const users = await sbRest('app_users?select=*&order=created_at.asc');
   const listEl = document.getElementById('admin-users-list');
@@ -948,7 +1043,7 @@ function renderAdminLiveMonitor() {
   }).join('');
 }
 
-// --- 9. ГЕОКОДИРОВАНИЕ И ПОСТРОЕНИЕ МАРШРУТА ---
+// --- 10. ГЕОКОДИРОВАНИЕ И ПОСТРОЕНИЕ МАРШРУТА С КОНЕЧНОЙ ТОЧКОЙ ---
 window.selectGeoCandidate = function(lat, lng, fullLabel) {
   document.getElementById('ord-lat').value = lat.toFixed(6);
   document.getElementById('ord-lng').value = lng.toFixed(6);
@@ -1087,6 +1182,13 @@ function getStartCoordinates() {
   });
 }
 
+function getSelectedEndPoint() {
+  const val = document.getElementById('end-point-select')?.value || 'none';
+  if (val === 'home' && CONFIG.END_POINTS?.home) return CONFIG.END_POINTS.home;
+  if (val === 'office' && CONFIG.END_POINTS?.office) return CONFIG.END_POINTS.office;
+  return null;
+}
+
 window.buildOptimalRoute = async function() {
   const activeOrders = orders.filter(o => o.status !== 'delivered');
   if (activeOrders.length === 0) {
@@ -1099,6 +1201,8 @@ window.buildOptimalRoute = async function() {
 
   try {
     const startPos = await getStartCoordinates();
+    const endPoint = getSelectedEndPoint();
+
     const requiredWarehouseIds = new Set();
     activeOrders.forEach(o => (o.warehouse_ids || []).forEach(id => requiredWarehouseIds.add(Number(id))));
 
@@ -1119,20 +1223,28 @@ window.buildOptimalRoute = async function() {
       );
 
       let bestCandidate = null;
-      let bestDist = Infinity;
+      let bestScore = Infinity;
+
+      // Если задан финиш (Дом или Офис), легкий вес отталкивания заставляет закрывать дальние от финиша точки раньше,
+      // а ближайшие к дому/офису оставлять на конец маршрута
+      const finishBias = endPoint ? 0.28 : 0;
 
       pendingWarehouses.forEach((wh, idx) => {
         const d = haversineDist(curLat, curLng, wh.lat, wh.lng);
-        if (d < bestDist) {
-          bestDist = d;
+        const distToFinish = endPoint ? haversineDist(wh.lat, wh.lng, endPoint.lat, endPoint.lng) : 0;
+        const score = d - distToFinish * finishBias;
+        if (score < bestScore) {
+          bestScore = score;
           bestCandidate = { type: 'warehouse', item: wh, idx };
         }
       });
 
       readyOrders.forEach((ord) => {
         const d = haversineDist(curLat, curLng, ord.lat, ord.lng);
-        if (d < bestDist) {
-          bestDist = d;
+        const distToFinish = endPoint ? haversineDist(ord.lat, ord.lng, endPoint.lat, endPoint.lng) : 0;
+        const score = d - distToFinish * finishBias;
+        if (score < bestScore) {
+          bestScore = score;
           bestCandidate = { type: 'client', item: ord };
         }
       });
@@ -1181,8 +1293,26 @@ window.buildOptimalRoute = async function() {
       }
     }
 
+    // Добавляем выбранную конечную остановку (Дом или Офис) в конец маршрута
+    if (endPoint) {
+      steps.push({
+        type: 'finish',
+        title: `Конечная остановка: ${endPoint.label}`,
+        subtitle: `Завершение маршрута (${endPoint.lat}, ${endPoint.lng})`,
+        note: '',
+        phone: '',
+        lat: endPoint.lat,
+        lng: endPoint.lng,
+        done: false
+      });
+    }
+
     builtRouteSteps = steps;
-    await drawRouteOnMapAndList(startPos, steps);
+    activeRouteStart = startPos;
+    activeRouteDate = todayStr;
+
+    await drawRouteOnMapAndList(startPos, steps, true);
+    await syncRouteToCloud();
     if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
   } finally {
     btn.disabled = false;
@@ -1195,7 +1325,7 @@ function clearRouteOverlays() {
   gRouteOverlays = [];
 }
 
-async function drawRouteOnMapAndList(startPos, steps) {
+async function drawRouteOnMapAndList(startPos, steps, fitMap = true) {
   clearRouteOverlays();
   const bounds = gmap ? new google.maps.LatLngBounds() : null;
 
@@ -1209,6 +1339,10 @@ async function drawRouteOnMapAndList(startPos, steps) {
       icon: { path: google.maps.SymbolPath.CIRCLE, scale: 13, fillColor: '#111827', fillOpacity: 1, strokeColor: '#ffffff', strokeWeight: 2 },
       zIndex: 500
     });
+    startMarker.addListener('click', () => {
+      sharedInfoWindow.setContent(`<b>Старт:</b> ${startPos.label}`);
+      sharedInfoWindow.open(gmap, startMarker);
+    });
     gRouteOverlays.push(startMarker);
   }
 
@@ -1218,15 +1352,17 @@ async function drawRouteOnMapAndList(startPos, steps) {
     if (gmap) {
       const pos = { lat: st.lat, lng: st.lng };
       bounds.extend(pos);
+      const isFinish = st.type === 'finish';
+      const fillColor = isFinish ? '#f59e0b' : (st.type === 'warehouse' ? '#2563eb' : '#10b981');
       const m = new google.maps.Marker({
         position: pos,
         map: gmap,
-        label: { text: String(idx + 1), color: '#ffffff', fontWeight: 'bold', fontSize: '12px' },
+        label: { text: isFinish ? '🏁' : String(idx + 1), color: '#ffffff', fontWeight: 'bold', fontSize: '12px' },
         icon: {
           path: google.maps.SymbolPath.CIRCLE,
           scale: 14,
-          fillColor: st.type === 'warehouse' ? '#2563eb' : '#10b981',
-          fillOpacity: 1,
+          fillColor,
+          fillOpacity: st.done ? 0.45 : 1,
           strokeColor: '#ffffff',
           strokeWeight: 2
         },
@@ -1255,7 +1391,7 @@ async function drawRouteOnMapAndList(startPos, steps) {
         const path = route.geometry.coordinates.map(c => ({ lat: c[1], lng: c[0] }));
         const poly = new google.maps.Polyline({ path, geodesic: true, strokeColor: '#2563eb', strokeOpacity: 0.85, strokeWeight: 5, map: gmap });
         gRouteOverlays.push(poly);
-        gmap.fitBounds(bounds, 45);
+        if (fitMap) gmap.fitBounds(bounds, 45);
       }
     } else {
       throw new Error('OSRM fallback');
@@ -1270,13 +1406,13 @@ async function drawRouteOnMapAndList(startPos, steps) {
     if (gmap) {
       const poly = new google.maps.Polyline({ path: latlngs, geodesic: true, strokeColor: '#2563eb', strokeOpacity: 0.75, strokeWeight: 4, map: gmap });
       gRouteOverlays.push(poly);
-      gmap.fitBounds(bounds, 45);
+      if (fitMap) gmap.fitBounds(bounds, 45);
     }
   }
 
-  const statsText = `~${distKm} км • ~${durMin} мин в пути`;
-  document.getElementById('route-stats-inline').textContent = statsText;
-  document.getElementById('map-route-stats').textContent = statsText;
+  activeRouteStats = `~${distKm} км • ~${durMin} мин в пути`;
+  document.getElementById('route-stats-inline').textContent = activeRouteStats;
+  document.getElementById('map-route-stats').textContent = activeRouteStats;
   document.getElementById('route-summary-bar').classList.add('active');
   document.getElementById('route-result-container').style.display = 'block';
   renderRouteStepsList();
@@ -1294,18 +1430,25 @@ window.toggleStepDone = async function(idx) {
   }
   if (tg.HapticFeedback) tg.HapticFeedback.impactOccurred('light');
   renderRouteStepsList();
+  if (activeRouteStart) {
+    drawRouteOnMapAndList(activeRouteStart, builtRouteSteps, false);
+  }
+  await syncRouteToCloud();
 };
 
 function renderRouteStepsList() {
   const container = document.getElementById('route-steps-list');
   container.innerHTML = builtRouteSteps.map((st, idx) => {
-    const badgeClass = st.type === 'warehouse' ? 'step-wh' : 'step-client';
+    const isFinish = st.type === 'finish';
+    const badgeClass = isFinish ? 'step-wh' : (st.type === 'warehouse' ? 'step-wh' : 'step-client');
+    const badgeStyle = isFinish ? 'background:#f59e0b;' : '';
+    const icon = isFinish ? '🏁' : (st.type === 'warehouse' ? '🏭' : '🏠');
     const safePhone = (st.phone || '').replace(/'/g, "\\'");
     return `
       <div class="route-step ${st.done ? 'done' : ''}">
-        <div class="step-num ${badgeClass}">${idx + 1}</div>
+        <div class="step-num ${badgeClass}" style="${badgeStyle}">${isFinish ? '🏁' : idx + 1}</div>
         <div class="step-body">
-          <div class="step-title">${st.type === 'warehouse' ? '🏭' : '🏠'} ${st.title}</div>
+          <div class="step-title">${icon} ${st.title}</div>
           <div class="step-sub">${st.subtitle}</div>
           ${st.note ? `<div class="wh-note-badge" style="margin-top:4px;">🔑 ${st.note}</div>` : ''}
           ${st.phone ? `<div style="font-size:12px; margin-top:4px; font-weight:600;">📞 <span style="user-select:all;-webkit-user-select:all;">${st.phone}</span> <button type="button" class="wh-copy-btn" style="padding:2px 6px;font-size:11px;" onclick="window.copyText('${safePhone}', this)">Копир.</button></div>` : ''}
@@ -1337,7 +1480,7 @@ function renderRouteStepsList() {
   }).join('');
 }
 
-// --- 10. ВСПОМОГАТЕЛЬНЫЕ UI-ФУНКЦИИ ---
+// --- 11. ВСПОМОГАТЕЛЬНЫЕ UI-ФУНКЦИИ ---
 function populateStartSelect() {
   const sel = document.getElementById('start-point-select');
   if (!sel) return;
