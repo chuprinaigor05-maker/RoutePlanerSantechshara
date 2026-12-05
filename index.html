@@ -37,7 +37,7 @@
         <div class="input-group">
           <label>Адрес клиента (Киев или область)</label>
           <div class="coords-row">
-            <input type="text" id="ord-address" placeholder="Например: Ирпень, Соборная 105" onkeydown="if(event.key==='Enter') window.geocodeClientAddress()">
+            <input type="text" id="ord-address" autocomplete="off" placeholder="Начни вводить улицу: Старо..., Воло..." oninput="window.handleAddressAutocomplete(this.value)" onkeydown="if(event.key==='Enter') window.geocodeClientAddress()">
             <button type="button" class="btn btn-secondary" style="width:auto; padding:10px 10px; white-space:nowrap;" onclick="window.geocodeClientAddress()" id="geo-btn">🔍 Найти</button>
             <button type="button" class="btn btn-secondary" style="width:auto; padding:10px 10px;" onclick="window.startPickMode('order')">📍</button>
           </div>
@@ -219,6 +219,6 @@
   </div>
 
   <script type="module" src="./js/app.js"></script>
-  <script async defer src="https://maps.googleapis.com/maps/api/js?key=AIzaSyDD7_sEBPN1Lc3m6uGGIecmgvWyT-Io4fg&language=ru&region=UA&callback=initGoogleMap"></script>
+<script async defer src="https://maps.googleapis.com/maps/api/js?key=AIzaSyDD7_sEBPN1Lc3m6uGGIecmgvWyT-Io4fg&libraries=places&language=uk&region=UA&callback=initGoogleMap"></script>
 </body>
 </html>
