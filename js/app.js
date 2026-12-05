@@ -123,6 +123,12 @@ function applyRoleUI() {
     adminTab.style.display = currentUser.role === 'admin' ? 'flex' : 'none';
   }
 
+  const gpsBar = document.getElementById('gps-broadcast-bar');
+  if (gpsBar) {
+    const canBroadcast = currentUser.role === 'driver' || currentUser.role === 'admin';
+    gpsBar.style.display = canBroadcast ? 'flex' : 'none';
+  }
+
   const whFormToggle = document.getElementById('form-title');
   if (whFormToggle) {
     const whFormCard = whFormToggle.closest('.card');
