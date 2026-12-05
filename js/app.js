@@ -121,20 +121,17 @@ function applyRoleUI() {
   const roleNames = { admin: '👑 Админ', driver: '🚚 Водитель', manager: '💼 Менеджер' };
   document.getElementById('db-status-badge').textContent = roleNames[currentUser.role] || currentUser.role;
 
-  // Вкладку "Админ" показываем только администратору
   const adminTab = document.getElementById('tab-admin');
   if (adminTab) {
     adminTab.style.display = currentUser.role === 'admin' ? 'flex' : 'none';
   }
 
-  // Панель трансляции GPS показываем только водителю и админу (менеджеру она не нужна)
   const gpsBar = document.getElementById('gps-broadcast-bar');
   if (gpsBar) {
     const canBroadcast = currentUser.role === 'driver' || currentUser.role === 'admin';
     gpsBar.style.display = canBroadcast ? 'flex' : 'none';
   }
 
-  // Блок добавления нового склада скрываем для всех, кроме админа
   const whFormToggle = document.getElementById('form-title');
   if (whFormToggle) {
     const whFormCard = whFormToggle.closest('.card');
@@ -305,7 +302,7 @@ function hydrateSharedRouteFromDrivers() {
   }
 }
 
-// --- 5. ПОПУТНЫЕ СКЛАДЫ ПО ПУТИ ВОДИТЕЛЯ (ДЛЯ МЕНЕДЖЕРА) ---
+// --- 5. ПОПУТНЫЕ СКЛАДЫ ПО ПУТИ ВОДИТЕЛЯ ---
 function getNextTargetForDriver(driverLat, driverLng) {
   const nextStep = builtRouteSteps.find(st => !st.done && st.type !== 'finish');
   if (nextStep) {
@@ -1065,7 +1062,6 @@ window.handleAddressAutocomplete = function(rawVal) {
   const sugBox = document.getElementById('geo-suggestions');
   const statusEl = document.getElementById('ord-coords-status');
 
-  // При редактировании текста сбрасываем старые координаты, чтобы при сохранении подтянулся точный дом
   document.getElementById('ord-lat').value = '';
   document.getElementById('ord-lng').value = '';
 
@@ -1085,8 +1081,8 @@ window.handleAddressAutocomplete = function(rawVal) {
     return;
   }
 
- autocompleteTimer = setTimeout(() => {
-    if (!autocompleteService && window.google?.maps?.places) {
+  autocompleteTimer = setTimeout(() => {
+    if (!autocompleteService && window.google && window.google.maps && window.google.maps.places) {
       autocompleteService = new google.maps.places.AutocompleteService();
       if (gmap && !placesService) {
         placesService = new google.maps.places.PlacesService(gmap);
@@ -1094,7 +1090,7 @@ window.handleAddressAutocomplete = function(rawVal) {
     }
 
     if (!autocompleteService) {
-      statusEl.innerHTML = '<span style="color:#d97706;">⚠️ Библиотека Places не загружена — обнови страницу</span>';
+      statusEl.innerHTML = '<span style="color:#d97706;">⚠️ Библиотека Places не загружена — нажми «🔍 Найти»</span>';
       return;
     }
 
@@ -1109,7 +1105,7 @@ window.handleAddressAutocomplete = function(rawVal) {
       if (status !== google.maps.places.PlacesServiceStatus.OK || !predictions || predictions.length === 0) {
         sugBox.classList.remove('open');
         if (status !== 'ZERO_RESULTS') {
-          statusEl.innerHTML = `<span style="color:#dc2626;">⚠️ Places API статус: ${status}</span>`;
+          statusEl.innerHTML = `<span style="color:#dc2626;">⚠️ Places API: ${status} (нажми «🔍 Найти»)</span>`;
         }
         return;
       }
@@ -1123,8 +1119,8 @@ window.handleAddressAutocomplete = function(rawVal) {
       }).slice(0, 6);
 
       sugBox.innerHTML = sorted.map(p => {
-        const main = p.structured_formatting?.main_text || p.description;
-        const secondary = p.structured_formatting?.secondary_text || '';
+        const main = (p.structured_formatting && p.structured_formatting.main_text) ? p.structured_formatting.main_text : p.description;
+        const secondary = (p.structured_formatting && p.structured_formatting.secondary_text) ? p.structured_formatting.secondary_text : '';
         const safePlaceId = p.place_id.replace(/'/g, "\\'");
         const safeDesc = p.description.replace(', Україна', '').replace(', Украина', '').replace(/'/g, "\\'");
         return `
@@ -1137,6 +1133,8 @@ window.handleAddressAutocomplete = function(rawVal) {
       sugBox.classList.add('open');
     });
   }, 300);
+};
+
 window.selectPlacePrediction = function(placeId, fallbackLabel) {
   const sugBox = document.getElementById('geo-suggestions');
   const statusEl = document.getElementById('ord-coords-status');
@@ -1148,7 +1146,7 @@ window.selectPlacePrediction = function(placeId, fallbackLabel) {
       placeId,
       fields: ['geometry', 'formatted_address', 'name']
     }, (place, status) => {
-      if (status === google.maps.places.PlacesServiceStatus.OK && place?.geometry?.location) {
+      if (status === google.maps.places.PlacesServiceStatus.OK && place && place.geometry && place.geometry.location) {
         const lat = place.geometry.location.lat();
         const lng = place.geometry.location.lng();
         const cleanAddr = (place.formatted_address || fallbackLabel).replace(', Україна', '').replace(', Украина', '');
@@ -1304,8 +1302,8 @@ function getStartCoordinates() {
 
 function getSelectedEndPoint() {
   const val = document.getElementById('end-point-select')?.value || 'none';
-  if (val === 'home' && CONFIG.END_POINTS?.home) return CONFIG.END_POINTS.home;
-  if (val === 'office' && CONFIG.END_POINTS?.office) return CONFIG.END_POINTS.office;
+  if (val === 'home' && CONFIG.END_POINTS && CONFIG.END_POINTS.home) return CONFIG.END_POINTS.home;
+  if (val === 'office' && CONFIG.END_POINTS && CONFIG.END_POINTS.office) return CONFIG.END_POINTS.office;
   return null;
 }
 
@@ -1503,7 +1501,7 @@ async function drawRouteOnMapAndList(startPos, steps, fitMap = true) {
       const route = data.routes[0];
       distKm = (route.distance / 1000).toFixed(1);
       durMin = Math.round(route.duration / 60);
-      if (gmap && route.geometry?.coordinates) {
+      if (gmap && route.geometry && route.geometry.coordinates) {
         const path = route.geometry.coordinates.map(c => ({ lat: c[1], lng: c[0] }));
         const poly = new google.maps.Polyline({ path, geodesic: true, strokeColor: '#2563eb', strokeOpacity: 0.85, strokeWeight: 5, map: gmap });
         gRouteOverlays.push(poly);
@@ -1713,7 +1711,7 @@ window.copyText = function(text, btnEl) {
       setTimeout(() => { btnEl.textContent = orig; }, 1500);
     }
   };
-  if (navigator.clipboard?.writeText) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
     navigator.clipboard.writeText(text).then(done);
   }
 };
