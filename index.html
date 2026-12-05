@@ -27,19 +27,43 @@
       z-index: 10;
     }
     .header h1 { font-size: 16px; font-weight: 600; }
+    .header-badges { display: flex; gap: 6px; }
     .badge {
-      font-size: 12px;
+      font-size: 11px;
       padding: 3px 8px;
       border-radius: 12px;
       background: #10b98120;
-      color: #10b981;
+      color: #059669;
       font-weight: 600;
+    }
+    .badge-blue {
+      background: #2563eb20;
+      color: #2563eb;
     }
 
     .screen { flex: 1; display: none; flex-direction: column; overflow: hidden; position: relative; }
     .screen.active { display: flex; }
 
     #map { flex: 1; width: 100%; z-index: 1; background: #e5e7eb; }
+
+    /* Плашка статистики маршрута поверх карты */
+    .route-summary-bar {
+      display: none;
+      position: absolute;
+      bottom: 12px;
+      left: 12px;
+      right: 12px;
+      background: var(--tg-theme-bg-color, #ffffff);
+      border: 1px solid rgba(128,128,128,0.2);
+      border-radius: 12px;
+      padding: 10px 14px;
+      z-index: 900;
+      box-shadow: 0 4px 16px rgba(0,0,0,0.15);
+      justify-content: space-between;
+      align-items: center;
+      font-size: 13px;
+    }
+    .route-summary-bar.active { display: flex; }
 
     .pick-banner {
       display: none;
@@ -103,9 +127,39 @@
       color: var(--tg-theme-text-color, #111827);
       font-size: 14px;
     }
-    .search-box { margin-bottom: 12px; }
-    .coords-row { display: flex; gap: 8px; align-items: center; }
+    .search-box { margin-bottom: 10px; }
+    .coords-row { display: flex; gap: 6px; align-items: center; }
     .form-actions { display: flex; gap: 8px; }
+
+    /* Чипсы выбора нескольких складов в заказе */
+    .wh-selector-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      max-height: 165px;
+      overflow-y: auto;
+      padding: 8px;
+      border: 1px solid rgba(128,128,128,0.2);
+      border-radius: 8px;
+      background: var(--tg-theme-bg-color, #ffffff);
+    }
+    .wh-chip {
+      padding: 6px 10px;
+      border-radius: 8px;
+      font-size: 12px;
+      border: 1px solid rgba(128,128,128,0.25);
+      background: var(--tg-theme-secondary-bg-color, #f3f4f6);
+      color: var(--tg-theme-text-color, #111827);
+      cursor: pointer;
+      user-select: none;
+      transition: all 0.15s;
+    }
+    .wh-chip.selected {
+      background: #2563eb;
+      color: #ffffff;
+      border-color: #2563eb;
+      font-weight: 600;
+    }
 
     .btn {
       width: 100%;
@@ -124,6 +178,10 @@
       background-color: var(--tg-theme-button-color, #2563eb);
       color: var(--tg-theme-button-text-color, #ffffff);
     }
+    .btn-success {
+      background-color: #10b981;
+      color: #ffffff;
+    }
     .btn-secondary {
       background-color: rgba(37, 99, 235, 0.12);
       color: #2563eb;
@@ -136,6 +194,63 @@
       font-size: 12px;
     }
 
+    /* Карточка заказа */
+    .order-item {
+      background-color: var(--tg-theme-secondary-bg-color, #f9fafb);
+      border: 1px solid rgba(128,128,128,0.18);
+      border-radius: 12px;
+      padding: 12px 14px;
+      margin-bottom: 10px;
+    }
+    .order-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+    .order-title { font-size: 15px; font-weight: 600; }
+    .order-wh-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+    .order-wh-tag {
+      font-size: 11px;
+      padding: 3px 7px;
+      border-radius: 6px;
+      background: #2563eb18;
+      color: #2563eb;
+      font-weight: 600;
+    }
+    .order-wh-tag.ready {
+      background: #10b98118;
+      color: #059669;
+    }
+
+    /* Пошаговый маршрут */
+    .route-step {
+      display: flex;
+      gap: 10px;
+      background-color: var(--tg-theme-secondary-bg-color, #f9fafb);
+      border: 1px solid rgba(128,128,128,0.18);
+      border-radius: 12px;
+      padding: 12px;
+      margin-bottom: 8px;
+      align-items: flex-start;
+    }
+    .route-step.done { opacity: 0.55; }
+    .step-num {
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      font-weight: 700;
+      color: #fff;
+      flex-shrink: 0;
+      margin-top: 2px;
+    }
+    .step-wh { background: #2563eb; }
+    .step-client { background: #10b981; }
+    .step-body { flex: 1; }
+    .step-title { font-size: 14px; font-weight: 600; }
+    .step-sub { font-size: 12px; color: var(--tg-theme-hint-color, #6b7280); margin-top: 3px; line-height: 1.35; }
+    .step-actions { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+
+    /* Карточки складов */
     .wh-item {
       background-color: var(--tg-theme-secondary-bg-color, #f9fafb);
       border: 1px solid rgba(128,128,128,0.18);
@@ -155,13 +270,7 @@
       font-size: 12px;
       font-weight: 500;
     }
-    .wh-phone-row {
-      margin-top: 8px;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
+    .wh-phone-row { margin-top: 8px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
     .wh-phone-text {
       font-size: 14px;
       font-weight: 600;
@@ -209,43 +318,141 @@
     }
     .tab-btn {
       flex: 1;
-      padding: 10px 0;
+      padding: 9px 0;
       border: none;
       background: none;
       color: var(--tg-theme-hint-color, #6b7280);
-      font-size: 12px;
+      font-size: 11px;
       font-weight: 600;
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 3px;
+      gap: 2px;
       cursor: pointer;
     }
     .tab-btn.active { color: var(--tg-theme-button-color, #2563eb); }
     .tab-icon { font-size: 18px; }
     .backup-row { display: flex; gap: 8px; margin-bottom: 12px; }
+    .section-title { font-size: 14px; font-weight: 700; margin: 14px 0 8px; color: var(--tg-theme-text-color, #111827); }
+
+    /* Кастомные номера на карте */
+    .custom-pin {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      color: #fff;
+      font-weight: 700;
+      font-size: 12px;
+      border: 2px solid #fff;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.35);
+    }
+    .pin-wh { background: #2563eb; }
+    .pin-client { background: #10b981; }
+    .pin-start { background: #111827; }
   </style>
 </head>
 <body>
 
   <div class="header">
     <h1>🚚 Маршрутизатор</h1>
-    <span class="badge" id="wh-count">Складов: 30</span>
+    <div class="header-badges">
+      <span class="badge badge-blue" id="orders-count">Заказов: 0</span>
+      <span class="badge" id="wh-count">Складов: 30</span>
+    </div>
   </div>
 
-  <!-- ЭКРАН 1: КАРТА -->
-  <div class="screen active" id="screen-map">
+  <!-- ЭКРАН 1: ЗАКАЗЫ И МАРШРУТ -->
+  <div class="screen active" id="screen-orders">
+    <div class="scroll-area" id="orders-scroll">
+
+      <!-- Форма добавления заказа -->
+      <div class="card">
+        <div style="font-size:15px; font-weight:700; margin-bottom:10px;">➕ Добавить заказ на сегодня</div>
+        
+        <div class="input-group">
+          <label>Адрес клиента (Киев или область)</label>
+          <div class="coords-row">
+            <input type="text" id="ord-address" placeholder="Например: Ирпень, Соборная 105">
+            <button type="button" class="btn btn-secondary" style="width:auto; padding:10px 10px; white-space:nowrap;" onclick="geocodeClientAddress()" id="geo-btn">🔍 Найти</button>
+            <button type="button" class="btn btn-secondary" style="width:auto; padding:10px 10px;" onclick="startPickMode('order')">📍</button>
+          </div>
+          <div id="ord-coords-status" style="font-size:11px; color:#6b7280; margin-top:4px;">Укажи адрес и нажми «Найти» или отметь точкой 📍 на карте</div>
+          <input type="hidden" id="ord-lat" value="">
+          <input type="hidden" id="ord-lng" value="">
+        </div>
+
+        <div class="input-group">
+          <label>Комментарий / № заказа / телефон клиента (необязательно)</label>
+          <input type="text" id="ord-note" placeholder="Заказ №4521, 067..., этаж, код домофона">
+        </div>
+
+        <div class="input-group">
+          <label>С каких складов нужно собрать товар? (можно выбрать несколько)</label>
+          <input type="text" id="ord-wh-filter" placeholder="Быстрый фильтр складов..." style="margin-bottom:6px; padding:7px 10px; font-size:13px;" oninput="renderOrderWarehouseChips()">
+          <div class="wh-selector-grid" id="ord-wh-chips"></div>
+        </div>
+
+        <button type="button" class="btn btn-primary" onclick="addOrder()">Добавить заказ в список</button>
+      </div>
+
+      <!-- Список добавленных заказов -->
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+        <span class="section-title" style="margin:0;">📋 Заказы на сегодня (<span id="ord-list-count">0</span>)</span>
+        <button type="button" class="wh-btn wh-btn-del" onclick="clearAllOrders()" id="clear-orders-btn" style="display:none;">Очистить всё</button>
+      </div>
+      <div id="orders-list"></div>
+
+      <!-- Кнопка построения маршрута -->
+      <div id="build-route-block" style="display:none; margin-top:12px;">
+        <div class="card" style="padding:12px;">
+          <div class="input-group" style="margin-bottom:8px;">
+            <label>Точка старта (откуда выезжаешь утром)</label>
+            <div class="coords-row">
+              <select id="start-point-select" style="width:100%; padding:9px; border-radius:8px; border:1px solid rgba(128,128,128,0.25); background:var(--tg-theme-bg-color,#fff); color:var(--tg-theme-text-color,#111); font-size:13px;">
+                <option value="gps">📡 Моя текущая геопозиция (GPS)</option>
+                <option value="obolonsky">🏠 Оболонь / Минский массив (по умолчанию)</option>
+              </select>
+            </div>
+          </div>
+          <button type="button" class="btn btn-success" onclick="buildOptimalRoute()" id="build-btn">🚀 Построить оптимальный маршрут</button>
+        </div>
+      </div>
+
+      <!-- Готовый пошаговый маршрут -->
+      <div id="route-result-container" style="display:none; margin-top:14px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+          <span class="section-title" style="margin:0;">🧭 Готовый маршрут (<span id="route-stats-inline"></span>)</span>
+          <button type="button" class="wh-btn wh-btn-map" onclick="switchTab('map')">На карту 🗺️</button>
+        </div>
+        <div id="route-steps-list"></div>
+        <div id="gmaps-links-container" style="margin-top:10px; display:flex; flex-direction:column; gap:8px;"></div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- ЭКРАН 2: КАРТА -->
+  <div class="screen" id="screen-map">
     <div class="pick-banner" id="pick-banner">
-      <span>📍 Кликни на ворота склада на карте</span>
-      <button class="pick-cancel" onclick="cancelPickMode()">Отмена</button>
+      <span id="pick-banner-text">📍 Кликни на точку на карте</span>
+      <button type="button" class="pick-cancel" onclick="cancelPickMode()">Отмена</button>
     </div>
     <div id="map"></div>
+    <div class="route-summary-bar" id="route-summary-bar">
+      <div>
+        <div style="font-weight:700;" id="map-route-stats">Маршрут построен</div>
+        <div style="font-size:11px; color:#6b7280;">Синие — склады, Зеленые — клиенты</div>
+      </div>
+      <button type="button" class="wh-btn wh-btn-nav" onclick="switchTab('orders')">К списку 📋</button>
+    </div>
   </div>
 
-  <!-- ЭКРАН 2: БАЗА СКЛАДОВ -->
+  <!-- ЭКРАН 3: БАЗА СКЛАДОВ -->
   <div class="screen" id="screen-warehouses">
     <div class="scroll-area" id="warehouses-scroll">
-      
       <div class="search-box">
         <input type="text" id="wh-search" placeholder="🔍 Поиск склада, пароля или телефона..." oninput="renderWarehouses()">
       </div>
@@ -269,7 +476,7 @@
             <label>Координаты ворот (Широта, Долгота)</label>
             <div class="coords-row">
               <input type="text" id="wh-coords" placeholder="50.4501, 30.5234">
-              <button class="btn btn-secondary" style="width: auto; white-space: nowrap; padding: 10px 12px;" onclick="startPickMode()">📍 На карте</button>
+              <button type="button" class="btn btn-secondary" style="width: auto; white-space: nowrap; padding: 10px 12px;" onclick="startPickMode('warehouse')">📍 На карте</button>
             </div>
           </div>
           <div class="input-group">
@@ -277,16 +484,16 @@
             <input type="text" id="wh-note" placeholder="Пароль на КПП, график, ворота...">
           </div>
           <div class="form-actions">
-            <button class="btn btn-primary" id="save-wh-btn" onclick="saveWarehouse()">Сохранить склад</button>
-            <button class="btn btn-outline" id="cancel-edit-btn" style="display:none; width:auto; padding:0 14px;" onclick="resetForm()">Отмена</button>
+            <button type="button" class="btn btn-primary" id="save-wh-btn" onclick="saveWarehouse()">Сохранить склад</button>
+            <button type="button" class="btn btn-outline" id="cancel-edit-btn" style="display:none; width:auto; padding:0 14px;" onclick="resetForm()">Отмена</button>
           </div>
         </div>
       </div>
 
       <div class="backup-row">
-        <button class="btn btn-outline" onclick="exportWarehouses()">📤 Экспорт JSON</button>
-        <button class="btn btn-outline" onclick="document.getElementById('import-file').click()">📥 Импорт JSON</button>
-        <button class="btn btn-outline" onclick="resetDefaultWarehouses()">🔄 Сброс базы</button>
+        <button type="button" class="btn btn-outline" onclick="exportWarehouses()">📤 Экспорт JSON</button>
+        <button type="button" class="btn btn-outline" onclick="document.getElementById('import-file').click()">📥 Импорт JSON</button>
+        <button type="button" class="btn btn-outline" onclick="resetDefaultWarehouses()">🔄 Сброс базы</button>
         <input type="file" id="import-file" accept=".json" style="display:none" onchange="importWarehouses(event)">
       </div>
 
@@ -296,11 +503,15 @@
 
   <!-- НИЖНЯЯ ПАНЕЛЬ -->
   <div class="tab-bar">
-    <button class="tab-btn active" id="tab-map" onclick="switchTab('map')">
+    <button type="button" class="tab-btn active" id="tab-orders" onclick="switchTab('orders')">
+      <span class="tab-icon">📦</span>
+      <span>Заказы</span>
+    </button>
+    <button type="button" class="tab-btn" id="tab-map" onclick="switchTab('map')">
       <span class="tab-icon">🗺️</span>
       <span>Карта</span>
     </button>
-    <button class="tab-btn" id="tab-warehouses" onclick="switchTab('warehouses')">
+    <button type="button" class="tab-btn" id="tab-warehouses" onclick="switchTab('warehouses')">
       <span class="tab-icon">🏭</span>
       <span>Склады</span>
     </button>
@@ -344,15 +555,20 @@
       { id: 30, name: "БульБуль", phone: "", lat: 50.448299, lng: 30.409212, note: "" }
     ];
 
-    const STORAGE_KEY = 'delivery_warehouses_v2';
-    let savedData = localStorage.getItem(STORAGE_KEY);
-    let warehouses = savedData ? JSON.parse(savedData) : [...DEFAULT_WAREHOUSES];
-    if (!savedData) {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(warehouses));
-    }
+    const WH_STORAGE_KEY = 'delivery_warehouses_v2';
+    const ORD_STORAGE_KEY = 'delivery_orders_v1';
 
-    let isPickMode = false;
+    let savedWh = localStorage.getItem(WH_STORAGE_KEY);
+    let warehouses = savedWh ? JSON.parse(savedWh) : [...DEFAULT_WAREHOUSES];
+    if (!savedWh) localStorage.setItem(WH_STORAGE_KEY, JSON.stringify(warehouses));
+
+    let orders = JSON.parse(localStorage.getItem(ORD_STORAGE_KEY) || '[]');
+    let selectedWhForOrder = new Set();
+    let builtRouteSteps = [];
+    let pickTarget = null; // 'warehouse' | 'order'
+
     let warehouseMarkers = L.layerGroup();
+    let routeLayer = L.layerGroup();
 
     const map = L.map('map', { zoomControl: false }).setView([50.4501, 30.5234], 11);
 
@@ -360,12 +576,10 @@
       attribution: '&copy; Esri',
       maxZoom: 19
     });
-
     const osmStandard = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '&copy; OpenStreetMap',
       maxZoom: 19
     });
-
     const esriSat = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
       attribution: '&copy; Esri',
       maxZoom: 19
@@ -386,8 +600,500 @@
     }, null, { position: 'topright' }).addTo(map);
 
     warehouseMarkers.addTo(map);
+    routeLayer.addTo(map);
 
-    // Копирование номера в буфер обмена (работает в любом WebView)
+    // Заполнение списка стартовых точек складами
+    function populateStartSelect() {
+      const sel = document.getElementById('start-point-select');
+      const currentVal = sel.value;
+      sel.innerHTML = `
+        <option value="gps">📡 Моя текущая геопозиция (GPS)</option>
+        <option value="obolonsky">🏠 Оболонь / Минский массив (50.5205, 30.4675)</option>
+        ${warehouses.map(w => `<option value="wh_${w.id}">🏭 Старт со склада: ${w.name}</option>`).join('')}
+      `;
+      if ([...sel.options].some(o => o.value === currentVal)) sel.value = currentVal;
+    }
+
+    function switchTab(tab) {
+      document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+      
+      document.getElementById(`screen-${tab}`).classList.add('active');
+      document.getElementById(`tab-${tab}`).classList.add('active');
+
+      if (tab === 'map') {
+        setTimeout(() => map.invalidateSize(), 100);
+      }
+    }
+
+    // --- ЛОГИКА ВЫБОРА ТОЧКИ НА КАРТЕ ---
+    function startPickMode(target) {
+      pickTarget = target;
+      document.getElementById('pick-banner-text').textContent = target === 'warehouse'
+        ? '📍 Кликни на ворота склада на карте'
+        : '📍 Кликни на дом клиента на карте';
+      document.getElementById('pick-banner').classList.add('active');
+      switchTab('map');
+    }
+
+    function cancelPickMode() {
+      const prev = pickTarget;
+      pickTarget = null;
+      document.getElementById('pick-banner').classList.remove('active');
+      if (prev === 'warehouse') {
+        switchTab('warehouses');
+        toggleAddForm(true);
+      } else {
+        switchTab('orders');
+      }
+    }
+
+    map.on('click', async function(e) {
+      if (!pickTarget) return;
+      const lat = e.latlng.lat.toFixed(6);
+      const lng = e.latlng.lng.toFixed(6);
+
+      if (pickTarget === 'warehouse') {
+        document.getElementById('wh-coords').value = `${lat}, ${lng}`;
+      } else if (pickTarget === 'order') {
+        document.getElementById('ord-lat').value = lat;
+        document.getElementById('ord-lng').value = lng;
+        document.getElementById('ord-coords-status').innerHTML = `<span style="color:#059669;font-weight:600;">✅ Точка выбрана: ${lat}, ${lng}</span>`;
+        if (!document.getElementById('ord-address').value.trim()) {
+          document.getElementById('ord-address').value = `Точка на карте (${lat}, ${lng})`;
+        }
+      }
+
+      if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+      cancelPickMode();
+    });
+
+    // --- ГЕОКОДИРОВАНИЕ АДРЕСА КЛИЕНТА ---
+    async function geocodeClientAddress() {
+      const rawAddr = document.getElementById('ord-address').value.trim();
+      const statusEl = document.getElementById('ord-coords-status');
+      const btn = document.getElementById('geo-btn');
+
+      if (!rawAddr) {
+        statusEl.innerHTML = '<span style="color:#dc2626;">Введи улицу и номер дома</span>';
+        return;
+      }
+
+      // Проверка, если вставлены координаты напрямую
+      const coordMatch = rawAddr.match(/(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/);
+      if (coordMatch) {
+        document.getElementById('ord-lat').value = parseFloat(coordMatch[1]).toFixed(6);
+        document.getElementById('ord-lng').value = parseFloat(coordMatch[2]).toFixed(6);
+        statusEl.innerHTML = `<span style="color:#059669;font-weight:600;">✅ Координаты распознаны</span>`;
+        return;
+      }
+
+      btn.disabled = true;
+      btn.textContent = '⏳...';
+      statusEl.textContent = 'Поиск адреса на карте...';
+
+      try {
+        // Ограничиваем поиск Киевом и Киевской областью
+        const query = rawAddr.toLowerCase().includes('київ') || rawAddr.toLowerCase().includes('киев')
+          ? rawAddr
+          : `${rawAddr}, Київська область, Україна`;
+        const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=ua&viewbox=29.8,50.8,31.2,50.1&q=${encodeURIComponent(query)}`;
+        const res = await fetch(url, { headers: { 'Accept-Language': 'ru,uk' } });
+        const data = await res.json();
+
+        if (data && data.length > 0) {
+          const lat = parseFloat(data[0].lat).toFixed(6);
+          const lng = parseFloat(data[0].lon).toFixed(6);
+          document.getElementById('ord-lat').value = lat;
+          document.getElementById('ord-lng').value = lng;
+          statusEl.innerHTML = `<span style="color:#059669;font-weight:600;">✅ Найдено: ${data[0].display_name.split(',').slice(0, 3).join(',')}</span>`;
+          if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+        } else {
+          statusEl.innerHTML = '<span style="color:#d97706;">⚠️ Не найдено по тексту. Нажми кнопку 📍 рядом, чтобы ткнуть на карте.</span>';
+        }
+      } catch (err) {
+        statusEl.innerHTML = '<span style="color:#dc2626;">Ошибка сети при поиске. Укажи точкой 📍 на карте.</span>';
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '🔍 Найти';
+      }
+    }
+
+    // --- ВЫБОР СКЛАДОВ ДЛЯ ЗАКАЗА ---
+    function renderOrderWarehouseChips() {
+      const filter = (document.getElementById('ord-wh-filter')?.value || '').toLowerCase().trim();
+      const container = document.getElementById('ord-wh-chips');
+      const filtered = warehouses.filter(w => w.name.toLowerCase().includes(filter));
+
+      container.innerHTML = filtered.map(w => {
+        const isSel = selectedWhForOrder.has(w.id);
+        return `<div class="wh-chip ${isSel ? 'selected' : ''}" onclick="toggleOrderWarehouse(${w.id})">${isSel ? '✓ ' : ''}${w.name}</div>`;
+      }).join('');
+    }
+
+    function toggleOrderWarehouse(whId) {
+      if (selectedWhForOrder.has(whId)) {
+        selectedWhForOrder.delete(whId);
+      } else {
+        selectedWhForOrder.add(whId);
+      }
+      if (tg.HapticFeedback) tg.HapticFeedback.selectionChanged();
+      renderOrderWarehouseChips();
+    }
+
+    // --- ДОБАВЛЕНИЕ И УПРАВЛЕНИЕ ЗАКАЗАМИ ---
+    async function addOrder() {
+      const address = document.getElementById('ord-address').value.trim();
+      const note = document.getElementById('ord-note').value.trim();
+      let lat = parseFloat(document.getElementById('ord-lat').value);
+      let lng = parseFloat(document.getElementById('ord-lng').value);
+
+      if (!address) {
+        alert('Укажи адрес клиента!');
+        return;
+      }
+
+      // Если пользователь ввел адрес, но забыл нажать "Найти" — пробуем найти автоматически
+      if (isNaN(lat) || isNaN(lng)) {
+        await geocodeClientAddress();
+        lat = parseFloat(document.getElementById('ord-lat').value);
+        lng = parseFloat(document.getElementById('ord-lng').value);
+        if (isNaN(lat) || isNaN(lng)) {
+          alert('Не удалось определить координаты адреса. Нажми кнопку 📍 и укажи точку на карте.');
+          return;
+        }
+      }
+
+      orders.push({
+        id: Date.now(),
+        address,
+        note,
+        lat,
+        lng,
+        warehouseIds: Array.from(selectedWhForOrder)
+      });
+
+      localStorage.setItem(ORD_STORAGE_KEY, JSON.stringify(orders));
+
+      // Сброс формы заказа
+      document.getElementById('ord-address').value = '';
+      document.getElementById('ord-note').value = '';
+      document.getElementById('ord-lat').value = '';
+      document.getElementById('ord-lng').value = '';
+      document.getElementById('ord-wh-filter').value = '';
+      document.getElementById('ord-coords-status').textContent = 'Укажи адрес и нажми «Найти» или отметь точкой 📍 на карте';
+      selectedWhForOrder.clear();
+
+      if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+      renderOrderWarehouseChips();
+      renderOrders();
+    }
+
+    function deleteOrder(id) {
+      orders = orders.filter(o => o.id !== id);
+      localStorage.setItem(ORD_STORAGE_KEY, JSON.stringify(orders));
+      renderOrders();
+    }
+
+    function clearAllOrders() {
+      if (!confirm('Очистить все заказы на сегодня?')) return;
+      orders = [];
+      builtRouteSteps = [];
+      localStorage.setItem(ORD_STORAGE_KEY, JSON.stringify(orders));
+      routeLayer.clearLayers();
+      document.getElementById('route-result-container').style.display = 'none';
+      document.getElementById('route-summary-bar').classList.remove('active');
+      renderOrders();
+    }
+
+    function renderOrders() {
+      document.getElementById('orders-count').textContent = `Заказов: ${orders.length}`;
+      document.getElementById('ord-list-count').textContent = orders.length;
+      document.getElementById('clear-orders-btn').style.display = orders.length > 0 ? 'inline-flex' : 'none';
+      document.getElementById('build-route-block').style.display = orders.length > 0 ? 'block' : 'none';
+
+      const listEl = document.getElementById('orders-list');
+      if (orders.length === 0) {
+        listEl.innerHTML = '<div style="text-align:center; color:#888; font-size:13px; padding:16px;">Список заказов на сегодня пуст. Добавь первый адрес выше.</div>';
+        return;
+      }
+
+      listEl.innerHTML = orders.map((o, idx) => {
+        const whTags = o.warehouseIds.map(whId => {
+          const wh = warehouses.find(w => w.id === whId);
+          return wh ? `<span class="order-wh-tag">🏭 ${wh.name}</span>` : '';
+        }).join('');
+
+        return `
+          <div class="order-item">
+            <div class="order-top">
+              <div class="order-title">${idx + 1}. ${o.address}</div>
+              <button type="button" class="wh-btn wh-btn-del" style="padding:4px 8px;" onclick="deleteOrder(${o.id})">✕</button>
+            </div>
+            ${o.note ? `<div style="font-size:12px; color:#6b7280; margin-top:3px;">💬 ${o.note}</div>` : ''}
+            <div class="order-wh-tags">
+              ${whTags || '<span class="order-wh-tag ready">✅ Товар уже в машине</span>'}
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    // --- АЛГОРИТМ ПОСТРОЕНИЯ МАРШРУТА (PICKUP -> DELIVERY) ---
+    function haversineDist(lat1, lng1, lat2, lng2) {
+      const R = 6371;
+      const dLat = (lat2 - lat1) * Math.PI / 180;
+      const dLng = (lng2 - lng1) * Math.PI / 180;
+      const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+                Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+                Math.sin(dLng / 2) * Math.sin(dLng / 2);
+      return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+
+    function getStartCoordinates() {
+      return new Promise((resolve) => {
+        const val = document.getElementById('start-point-select').value;
+        if (val.startsWith('wh_')) {
+          const id = parseInt(val.replace('wh_', ''), 10);
+          const wh = warehouses.find(w => w.id === id);
+          if (wh) return resolve({ lat: wh.lat, lng: wh.lng, label: wh.name });
+        }
+        if (val === 'gps' && navigator.geolocation) {
+          navigator.geolocation.getCurrentPosition(
+            (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude, label: 'Текущая позиция' }),
+            () => resolve({ lat: 50.5205, lng: 30.4675, label: 'Оболонь / Минский массив' }),
+            { timeout: 4000 }
+          );
+        } else {
+          resolve({ lat: 50.5205, lng: 30.4675, label: 'Оболонь / Минский массив' });
+        }
+      });
+    }
+
+    async function buildOptimalRoute() {
+      if (orders.length === 0) return;
+      const btn = document.getElementById('build-btn');
+      btn.disabled = true;
+      btn.textContent = '⏳ Считаю маршрут...';
+
+      try {
+        const startPos = await getStartCoordinates();
+
+        // 1. Группируем уникальные склады, на которые нужно заехать
+        const requiredWarehouseIds = new Set();
+        orders.forEach(o => o.warehouseIds.forEach(id => requiredWarehouseIds.add(id)));
+
+        const pendingWarehouses = Array.from(requiredWarehouseIds)
+          .map(id => warehouses.find(w => w.id === id))
+          .filter(Boolean);
+
+        const visitedWhIds = new Set();
+        const pendingOrders = orders.map((o, i) => ({ ...o, orderNum: i + 1 }));
+
+        let curLat = startPos.lat;
+        let curLng = startPos.lng;
+        const steps = [];
+
+        // 2. Жадный алгоритм с жестким условием: клиент доступен только после посещения всех его складов
+        while (pendingWarehouses.length > 0 || pendingOrders.length > 0) {
+          // Клиенты, для которых все нужные склады уже посещены
+          const readyOrders = pendingOrders.filter(o =>
+            o.warehouseIds.every(whId => visitedWhIds.has(whId))
+          );
+
+          let bestCandidate = null;
+          let bestDist = Infinity;
+
+          // Оцениваем ближайший непосещенный склад
+          pendingWarehouses.forEach((wh, idx) => {
+            const d = haversineDist(curLat, curLng, wh.lat, wh.lng);
+            if (d < bestDist) {
+              bestDist = d;
+              bestCandidate = { type: 'warehouse', item: wh, idx };
+            }
+          });
+
+          // Оцениваем ближайшего готового клиента
+          readyOrders.forEach((ord) => {
+            const d = haversineDist(curLat, curLng, ord.lat, ord.lng);
+            if (d < bestDist) {
+              bestDist = d;
+              bestCandidate = { type: 'client', item: ord };
+            }
+          });
+
+          if (!bestCandidate) break;
+
+          if (bestCandidate.type === 'warehouse') {
+            const wh = bestCandidate.item;
+            visitedWhIds.add(wh.id);
+            pendingWarehouses.splice(bestCandidate.idx, 1);
+
+            // Какие заказы забираем на этом складе
+            const ordersForThisWh = orders
+              .map((o, i) => ({ num: i + 1, address: o.address, hasWh: o.warehouseIds.includes(wh.id) }))
+              .filter(x => x.hasWh);
+
+            steps.push({
+              type: 'warehouse',
+              title: `Забрать товар: ${wh.name}`,
+              subtitle: `Для заказов: ${ordersForThisWh.map(x => `№${x.num} (${x.address.split(',')[0]})`).join(', ')}`,
+              note: wh.note,
+              phone: wh.phone,
+              lat: wh.lat,
+              lng: wh.lng,
+              done: false
+            });
+            curLat = wh.lat;
+            curLng = wh.lng;
+          } else {
+            const ord = bestCandidate.item;
+            const pIdx = pendingOrders.findIndex(x => x.id === ord.id);
+            if (pIdx !== -1) pendingOrders.splice(pIdx, 1);
+
+            steps.push({
+              type: 'client',
+              title: `Доставка №${ord.orderNum}: ${ord.address}`,
+              subtitle: ord.note || 'Отдать заказ клиенту',
+              note: '',
+              phone: '',
+              lat: ord.lat,
+              lng: ord.lng,
+              done: false
+            });
+            curLat = ord.lat;
+            curLng = ord.lng;
+          }
+        }
+
+        builtRouteSteps = steps;
+        await drawRouteOnMapAndList(startPos, steps);
+        if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '🚀 Пересчитать маршрут';
+      }
+    }
+
+    async function drawRouteOnMapAndList(startPos, steps) {
+      routeLayer.clearLayers();
+
+      // Ставим маркер старта
+      L.marker([startPos.lat, startPos.lng], {
+        icon: L.divIcon({ className: '', html: `<div class="custom-pin pin-start">S</div>`, iconSize: [28, 28], iconAnchor: [14, 14] })
+      }).bindPopup(`<b>Старт:</b> ${startPos.label}`).addTo(routeLayer);
+
+      // Нумерованные пины маршрута
+      const coordsList = [`${startPos.lng},${startPos.lat}`];
+      steps.forEach((st, idx) => {
+        coordsList.push(`${st.lng},${st.lat}`);
+        const pinClass = st.type === 'warehouse' ? 'pin-wh' : 'pin-client';
+        L.marker([st.lat, st.lng], {
+          icon: L.divIcon({ className: '', html: `<div class="custom-pin ${pinClass}">${idx + 1}</div>`, iconSize: [28, 28], iconAnchor: [14, 14] })
+        }).bindPopup(`<b>${idx + 1}. ${st.title}</b><br>${st.subtitle}`).addTo(routeLayer);
+      });
+
+      // Запрос реальной геометрии дорог к OSRM
+      let distKm = 0;
+      let durMin = 0;
+      try {
+        const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${coordsList.join(';')}?overview=full&geometries=geojson`;
+        const res = await fetch(osrmUrl);
+        const data = await res.json();
+        if (data.code === 'Ok' && data.routes && data.routes.length > 0) {
+          const route = data.routes[0];
+          distKm = (route.distance / 1000).toFixed(1);
+          durMin = Math.round(route.duration / 60);
+          const geoLine = L.geoJSON(route.geometry, {
+            style: { color: '#2563eb', weight: 5, opacity: 0.8 }
+          }).addTo(routeLayer);
+          map.fitBounds(geoLine.getBounds(), { padding: [35, 35] });
+        } else {
+          throw new Error('OSRM fallback');
+        }
+      } catch (e) {
+        // Запасная прямая линия, если OSRM временно недоступен
+        const latlngs = [[startPos.lat, startPos.lng], ...steps.map(s => [s.lat, s.lng])];
+        for (let i = 0; i < latlngs.length - 1; i++) {
+          distKm += haversineDist(latlngs[i][0], latlngs[i][1], latlngs[i + 1][0], latlngs[i + 1][1]) * 1.25;
+        }
+        distKm = distKm.toFixed(1);
+        durMin = Math.round(distKm * 1.8);
+        const poly = L.polyline(latlngs, { color: '#2563eb', weight: 4, dashArray: '6, 6' }).addTo(routeLayer);
+        map.fitBounds(poly.getBounds(), { padding: [35, 35] });
+      }
+
+      const statsText = `~${distKm} км • ~${durMin} мин в пути`;
+      document.getElementById('route-stats-inline').textContent = statsText;
+      document.getElementById('map-route-stats').textContent = statsText;
+      document.getElementById('route-summary-bar').classList.add('active');
+      document.getElementById('route-result-container').style.display = 'block';
+
+      renderRouteStepsList(startPos);
+    }
+
+    function toggleStepDone(idx) {
+      if (!builtRouteSteps[idx]) return;
+      builtRouteSteps[idx].done = !builtRouteSteps[idx].done;
+      if (tg.HapticFeedback) tg.HapticFeedback.impactOccurred('light');
+      renderRouteStepsList();
+    }
+
+    function renderRouteStepsList(startPos) {
+      const container = document.getElementById('route-steps-list');
+      container.innerHTML = builtRouteSteps.map((st, idx) => {
+        const badgeClass = st.type === 'warehouse' ? 'step-wh' : 'step-client';
+        const safePhone = (st.phone || '').replace(/'/g, "\\'");
+        return `
+          <div class="route-step ${st.done ? 'done' : ''}">
+            <div class="step-num ${badgeClass}">${idx + 1}</div>
+            <div class="step-body">
+              <div class="step-title">${st.type === 'warehouse' ? '🏭' : '🏠'} ${st.title}</div>
+              <div class="step-sub">${st.subtitle}</div>
+              ${st.note ? `<div class="wh-note-badge" style="margin-top:4px;">🔑 ${st.note}</div>` : ''}
+              ${st.phone ? `<div style="font-size:12px; margin-top:4px; font-weight:600;">📞 <span style="user-select:all;-webkit-user-select:all;">${st.phone}</span> <button type="button" class="wh-copy-btn" style="padding:2px 6px;font-size:11px;" onclick="copyPhone('${safePhone}', this)">Копир.</button></div>` : ''}
+              <div class="step-actions">
+                <button type="button" class="wh-btn wh-btn-nav" onclick="openExternalNav(${st.lat}, ${st.lng})">🧭 Точка в навигаторе</button>
+                <button type="button" class="wh-btn ${st.done ? 'wh-btn-edit' : 'wh-btn-map'}" onclick="toggleStepDone(${idx})">${st.done ? '↩️ Вернуть' : '✅ Выполнено'}</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      // Формируем единую ссылку(и) на весь маршрут в Google Maps (по 9 точек на часть)
+      const gmapsContainer = document.getElementById('gmaps-links-container');
+      const chunkSize = 9;
+      const chunks = [];
+      for (let i = 0; i < builtRouteSteps.length; i += chunkSize) {
+        chunks.push(builtRouteSteps.slice(i, i + chunkSize));
+      }
+
+      gmapsContainer.innerHTML = chunks.map((chunk, cIdx) => {
+        const dest = chunk[chunk.length - 1];
+        const waypoints = chunk.slice(0, -1).map(s => `${s.lat},${s.lng}`).join('|');
+        let url = `https://www.google.com/maps/dir/?api=1&destination=${dest.lat},${dest.lng}&travelmode=driving`;
+        if (waypoints) url += `&waypoints=${encodeURIComponent(waypoints)}`;
+        const label = chunks.length > 1
+          ? `🗺️ Открыть в Google Maps (Часть ${cIdx + 1} из ${chunks.length})`
+          : `🗺️ Открыть весь маршрут в Google Maps`;
+        return `<button type="button" class="btn btn-primary" onclick="openExternalUrl('${url}')">${label}</button>`;
+      }).join('');
+    }
+
+    function openExternalUrl(url) {
+      if (tg && typeof tg.openLink === 'function') {
+        tg.openLink(url);
+      } else {
+        window.open(url, '_blank');
+      }
+    }
+
+    function openExternalNav(lat, lng) {
+      openExternalUrl(`https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`);
+    }
+
+    // --- ФУНКЦИИ БАЗЫ СКЛАДОВ ---
     function copyPhone(rawPhone, btnEl) {
       if (!rawPhone) return;
       const done = () => {
@@ -398,7 +1104,6 @@
           setTimeout(() => { btnEl.textContent = orig; }, 1500);
         }
       };
-
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(rawPhone).then(done).catch(() => fallbackCopy(rawPhone, done));
       } else {
@@ -414,32 +1119,8 @@
       document.body.appendChild(ta);
       ta.focus();
       ta.select();
-      try {
-        document.execCommand('copy');
-        if (callback) callback();
-      } catch (e) {}
+      try { document.execCommand('copy'); if (callback) callback(); } catch (e) {}
       document.body.removeChild(ta);
-    }
-
-    function openExternalNav(lat, lng) {
-      const url = `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`;
-      if (tg && typeof tg.openLink === 'function') {
-        tg.openLink(url);
-      } else {
-        window.open(url, '_blank');
-      }
-    }
-
-    function switchTab(tab) {
-      document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
-      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-      
-      document.getElementById(`screen-${tab}`).classList.add('active');
-      document.getElementById(`tab-${tab}`).classList.add('active');
-
-      if (tab === 'map') {
-        setTimeout(() => map.invalidateSize(), 100);
-      }
     }
 
     function toggleAddForm(forceOpen = null) {
@@ -477,28 +1158,6 @@
       document.getElementById('warehouses-scroll').scrollTo({ top: 0, behavior: 'smooth' });
     }
 
-    function startPickMode() {
-      isPickMode = true;
-      document.getElementById('pick-banner').classList.add('active');
-      switchTab('map');
-    }
-
-    function cancelPickMode() {
-      isPickMode = false;
-      document.getElementById('pick-banner').classList.remove('active');
-      switchTab('warehouses');
-      toggleAddForm(true);
-    }
-
-    map.on('click', function(e) {
-      if (!isPickMode) return;
-      const lat = e.latlng.lat.toFixed(6);
-      const lng = e.latlng.lng.toFixed(6);
-      document.getElementById('wh-coords').value = `${lat}, ${lng}`;
-      if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
-      cancelPickMode();
-    });
-
     function saveWarehouse() {
       const editId = document.getElementById('wh-edit-id').value;
       const name = document.getElementById('wh-name').value.trim();
@@ -507,50 +1166,47 @@
       const note = document.getElementById('wh-note').value.trim();
 
       if (!name || !coordsRaw) {
-        tg.showAlert ? tg.showAlert('Укажи название склада и координаты!') : alert('Укажи название и координаты!');
+        alert('Укажи название склада и координаты!');
         return;
       }
 
       const parts = coordsRaw.split(',').map(s => parseFloat(s.trim()));
       if (parts.length !== 2 || isNaN(parts[0]) || isNaN(parts[1])) {
-        tg.showAlert ? tg.showAlert('Неверный формат координат.') : alert('Неверные координаты');
+        alert('Неверный формат координат.');
         return;
       }
 
       if (editId) {
         const idx = warehouses.findIndex(w => String(w.id) === String(editId));
-        if (idx !== -1) {
-          warehouses[idx] = { ...warehouses[idx], name, phone, lat: parts[0], lng: parts[1], note };
-        }
+        if (idx !== -1) warehouses[idx] = { ...warehouses[idx], name, phone, lat: parts[0], lng: parts[1], note };
       } else {
-        warehouses.unshift({
-          id: Date.now(),
-          name,
-          phone,
-          lat: parts[0],
-          lng: parts[1],
-          note
-        });
+        warehouses.unshift({ id: Date.now(), name, phone, lat: parts[0], lng: parts[1], note });
       }
 
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(warehouses));
+      localStorage.setItem(WH_STORAGE_KEY, JSON.stringify(warehouses));
       resetForm();
       if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
       renderWarehouses();
+      renderOrderWarehouseChips();
+      populateStartSelect();
     }
 
     function deleteWarehouse(id) {
       if (!confirm('Удалить этот склад из списка?')) return;
       warehouses = warehouses.filter(w => w.id !== id);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(warehouses));
+      localStorage.setItem(WH_STORAGE_KEY, JSON.stringify(warehouses));
       renderWarehouses();
+      renderOrderWarehouseChips();
+      populateStartSelect();
     }
 
     function resetDefaultWarehouses() {
       if (confirm('Вернуть исходный список из 30 складов?')) {
         warehouses = [...DEFAULT_WAREHOUSES];
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(warehouses));
+        localStorage.setItem(WH_STORAGE_KEY, JSON.stringify(warehouses));
         renderWarehouses();
+        renderOrderWarehouseChips();
+        populateStartSelect();
       }
     }
 
@@ -574,11 +1230,11 @@
           <button type="button" onclick="openExternalNav(${w.lat}, ${w.lng})" style="margin-top:6px;padding:4px 8px;border:none;border-radius:6px;background:#2563eb;color:#fff;font-weight:600;cursor:pointer;">🧭 Поехать</button>
         `;
         const marker = L.circleMarker([w.lat, w.lng], {
-          radius: 8,
+          radius: 7,
           fillColor: '#2563eb',
           color: '#ffffff',
           weight: 2,
-          fillOpacity: 0.9
+          fillOpacity: 0.85
         }).bindPopup(popupHtml);
         warehouseMarkers.addLayer(marker);
       });
@@ -639,8 +1295,10 @@
           const imported = JSON.parse(e.target.result);
           if (Array.isArray(imported)) {
             warehouses = imported;
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(warehouses));
+            localStorage.setItem(WH_STORAGE_KEY, JSON.stringify(warehouses));
             renderWarehouses();
+            renderOrderWarehouseChips();
+            populateStartSelect();
             alert('База складов успешно загружена!');
           }
         } catch (err) {
@@ -650,7 +1308,11 @@
       reader.readAsText(file);
     }
 
+    // Инициализация
+    populateStartSelect();
     renderWarehouses();
+    renderOrderWarehouseChips();
+    renderOrders();
   </script>
 </body>
 </html>
