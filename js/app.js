@@ -1085,8 +1085,18 @@ window.handleAddressAutocomplete = function(rawVal) {
     return;
   }
 
-  autocompleteTimer = setTimeout(() => {
-    if (!autocompleteService) return;
+ autocompleteTimer = setTimeout(() => {
+    if (!autocompleteService && window.google?.maps?.places) {
+      autocompleteService = new google.maps.places.AutocompleteService();
+      if (gmap && !placesService) {
+        placesService = new google.maps.places.PlacesService(gmap);
+      }
+    }
+
+    if (!autocompleteService) {
+      statusEl.innerHTML = '<span style="color:#d97706;">⚠️ Библиотека Places не загружена — обнови страницу</span>';
+      return;
+    }
 
     const kyivCenter = new google.maps.LatLng(50.4501, 30.5234);
 
@@ -1098,6 +1108,9 @@ window.handleAddressAutocomplete = function(rawVal) {
     }, (predictions, status) => {
       if (status !== google.maps.places.PlacesServiceStatus.OK || !predictions || predictions.length === 0) {
         sugBox.classList.remove('open');
+        if (status !== 'ZERO_RESULTS') {
+          statusEl.innerHTML = `<span style="color:#dc2626;">⚠️ Places API статус: ${status}</span>`;
+        }
         return;
       }
 
@@ -1124,8 +1137,6 @@ window.handleAddressAutocomplete = function(rawVal) {
       sugBox.classList.add('open');
     });
   }, 300);
-};
-
 window.selectPlacePrediction = function(placeId, fallbackLabel) {
   const sugBox = document.getElementById('geo-suggestions');
   const statusEl = document.getElementById('ord-coords-status');
