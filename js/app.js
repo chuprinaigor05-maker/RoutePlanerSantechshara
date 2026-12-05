@@ -1295,20 +1295,7 @@ function renderAdminLiveMonitor() {
   }).join('');
 }
 
-// --- 11. УМНЫЙ АВТОКОМПЛИТ УЛИЦ КИЕВА И ОБЛАСТИ ---
-let kyivAutocomplete = null;
-let kyivPlacesDetails = null;
-
-function getPlacesServices() {
-  if (!kyivAutocomplete && window.google && window.google.maps && window.google.maps.places) {
-    kyivAutocomplete = new google.maps.places.AutocompleteService();
-  }
-  if (!kyivPlacesDetails && gmap && window.google && window.google.maps && window.google.maps.places) {
-    kyivPlacesDetails = new google.maps.places.PlacesService(gmap);
-  }
-  return { auto: kyivAutocomplete, details: kyivPlacesDetails };
-}
-
+// --- 11. УМНЫЙ АВТОКОМПЛИТ УЛИЦ КИЕВА И ОБЛАСТИ (PLACES API NEW) ---
 window.handleSafeAddressInput = function(rawVal) {
   const sugBox = document.getElementById('geo-suggestions');
   const statusEl = document.getElementById('ord-coords-status');
@@ -1332,83 +1319,87 @@ window.handleSafeAddressInput = function(rawVal) {
     return;
   }
 
-  safeGeoTimer = setTimeout(() => {
-    const { auto } = getPlacesServices();
-    if (!auto) {
+  safeGeoTimer = setTimeout(async () => {
+    if (!window.google || !window.google.maps || !window.google.maps.places || !window.google.maps.places.AutocompleteSuggestion) {
       statusEl.innerHTML = '<span style="color:#d97706;">⚠️ Модуль подсказок не загружен — нажми «🔍 Найти»</span>';
       return;
     }
 
-    const kyivCenter = new google.maps.LatLng(50.4501, 30.5234);
+    try {
+      const { suggestions } = await google.maps.places.AutocompleteSuggestion.fetchAutocompleteSuggestions({
+        input: text,
+        includedRegionCodes: ['UA'],
+        locationBias: {
+          center: { lat: 50.4501, lng: 30.5234 },
+          radius: 40000
+        },
+        language: 'uk'
+      });
 
-    auto.getPlacePredictions({
-      input: text,
-      componentRestrictions: { country: 'ua' },
-      locationBias: { center: kyivCenter, radius: 40000 },
-      language: 'uk'
-    }, (predictions, status) => {
-      if (status !== 'OK' || !predictions || predictions.length === 0) {
+      if (!suggestions || suggestions.length === 0) {
         sugBox.classList.remove('open');
-        if (status && status !== 'ZERO_RESULTS') {
-          statusEl.innerHTML = `<span style="color:#dc2626;">⚠️ Places API: ${status} (нажми «🔍 Найти»)</span>`;
-        }
         return;
       }
 
-      // Приоритет: 1) сам Киев, 2) Киевская область (Ирпень, Буча, Бровары, Вишневое...), 3) остальное
-      const sorted = [...predictions].sort((a, b) => {
-        const descA = a.description.toLowerCase();
-        const descB = b.description.toLowerCase();
-        const rankA = descA.includes('київ,') || descA.includes('киев,') ? 0 : (descA.includes('київська') || descA.includes('киевская') ? 1 : 2);
-        const rankB = descB.includes('київ,') || descB.includes('киев,') ? 0 : (descB.includes('київська') || descB.includes('киевская') ? 1 : 2);
-        return rankA - rankB;
-      }).slice(0, 6);
+      const items = suggestions
+        .map(s => s.placePrediction)
+        .filter(Boolean)
+        .map(p => {
+          const fullText = p.text ? p.text.text : '';
+          const mainText = (p.mainText && p.mainText.text) ? p.mainText.text : fullText;
+          const secondaryText = (p.secondaryText && p.secondaryText.text)
+            ? p.secondaryText.text.replace(', Україна', '').replace(', Украина', '')
+            : '';
+          const lower = fullText.toLowerCase();
+          const rank = lower.includes('київ,') || lower.includes('киев,') ? 0 : (lower.includes('київська') || lower.includes('киевская') ? 1 : 2);
+          return { placeId: p.placeId, fullText, mainText, secondaryText, rank };
+        })
+        .sort((a, b) => a.rank - b.rank)
+        .slice(0, 6);
 
-      sugBox.innerHTML = sorted.map(p => {
-        const main = (p.structured_formatting && p.structured_formatting.main_text) ? p.structured_formatting.main_text : p.description;
-        const secondary = (p.structured_formatting && p.structured_formatting.secondary_text)
-          ? p.structured_formatting.secondary_text.replace(', Україна', '').replace(', Украина', '')
-          : '';
-        const safeId = p.place_id.replace(/'/g, "\\'");
-        const safeLabel = p.description.replace(', Україна', '').replace(', Украина', '').replace(/'/g, "\\'");
+      sugBox.innerHTML = items.map(item => {
+        const safeId = item.placeId.replace(/'/g, "\\'");
+        const safeLabel = item.fullText.replace(', Україна', '').replace(', Украина', '').replace(/'/g, "\\'");
         return `
           <div class="geo-sug-item" onclick="window.pickKyivPrediction('${safeId}', '${safeLabel}')">
-            <div style="font-weight:600; color:#111827;">${main}</div>
-            ${secondary ? `<div style="font-size:11px; color:#6b7280; margin-top:2px;">${secondary}</div>` : ''}
+            <div style="font-weight:600; color:#111827;">${item.mainText}</div>
+            ${item.secondaryText ? `<div style="font-size:11px; color:#6b7280; margin-top:2px;">${item.secondaryText}</div>` : ''}
           </div>
         `;
       }).join('');
       sugBox.classList.add('open');
-    });
+    } catch (err) {
+      console.warn('AutocompleteSuggestion error:', err);
+      sugBox.classList.remove('open');
+      statusEl.innerHTML = `<span style="color:#dc2626;">⚠️ Places (New): ${err.message || 'ошибка доступа'} (нажми «🔍 Найти»)</span>`;
+    }
   }, 300);
 };
 
-window.pickKyivPrediction = function(placeId, fallbackLabel) {
+window.pickKyivPrediction = async function(placeId, fallbackLabel) {
   const sugBox = document.getElementById('geo-suggestions');
   const statusEl = document.getElementById('ord-coords-status');
   sugBox.classList.remove('open');
   statusEl.textContent = 'Определяю координаты...';
 
-  const { details } = getPlacesServices();
-  if (details) {
-    details.getDetails({
-      placeId,
-      fields: ['geometry', 'formatted_address']
-    }, (place, status) => {
-      if (status === 'OK' && place && place.geometry && place.geometry.location) {
-        const lat = place.geometry.location.lat();
-        const lng = place.geometry.location.lng();
-        const cleanAddr = (place.formatted_address || fallbackLabel).replace(', Україна', '').replace(', Украина', '');
+  try {
+    if (window.google && window.google.maps && window.google.maps.places && window.google.maps.places.Place) {
+      const place = new google.maps.places.Place({ id: placeId });
+      await place.fetchFields({ fields: ['location', 'formattedAddress'] });
+      if (place.location) {
+        const lat = place.location.lat();
+        const lng = place.location.lng();
+        const cleanAddr = (place.formattedAddress || fallbackLabel).replace(', Україна', '').replace(', Украина', '');
         window.selectGeoCandidate(lat, lng, cleanAddr);
-      } else {
-        document.getElementById('ord-address').value = fallbackLabel;
-        window.geocodeClientAddress(true);
+        return;
       }
-    });
-  } else {
-    document.getElementById('ord-address').value = fallbackLabel;
-    window.geocodeClientAddress(true);
+    }
+  } catch (e) {
+    console.warn('Place.fetchFields fallback:', e);
   }
+
+  document.getElementById('ord-address').value = fallbackLabel;
+  window.geocodeClientAddress(true);
 };
 
 window.selectGeoCandidate = function(lat, lng, fullLabel) {
@@ -1447,7 +1438,6 @@ window.geocodeClientAddress = function(autoSelectFirst = false) {
     btn.textContent = '⏳...';
     statusEl.textContent = 'Поиск адреса в Google Картах...';
 
-    // Если город не указан явно, сначала ищем в Киеве (а не в Киевской области!)
     const lower = rawAddr.toLowerCase();
     const hasCity = lower.includes('київ') || lower.includes('киев') || lower.includes('ірпінь') || lower.includes('ирпень') ||
                     lower.includes('буча') || lower.includes('бровари') || lower.includes('вишневе') || lower.includes('бориспіль') ||
