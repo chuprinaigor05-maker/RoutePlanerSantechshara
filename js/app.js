@@ -1,0 +1,1086 @@
+import { CONFIG } from './config.js';
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+
+const tg = window.Telegram.WebApp;
+tg.ready();
+tg.expand();
+
+const supabase = createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_KEY);
+
+// Состояние приложения
+let currentUser = null;
+let warehouses = [];
+let orders = [];
+let driverLocations = [];
+let selectedWhForOrder = new Set();
+let builtRouteSteps = [];
+let pickTarget = null;
+
+// Трекинг геопозиции водителя
+let isGpsTracking = false;
+let gpsTimerId = null;
+
+// Google Maps объекты
+let gmap = null;
+let geocoder = null;
+let trafficLayer = null;
+let isTrafficOn = false;
+let isHybrid = false;
+let sharedInfoWindow = null;
+let gWhMarkers = [];
+let gDriverMarkers = [];
+let gRouteOverlays = [];
+
+const todayStr = new Date().toISOString().split('T')[0];
+
+// --- 1. АВТОРИЗАЦИЯ И РОЛИ ПО TELEGRAM ID ---
+async function initAuthAndData() {
+  const tgUser = tg.initDataUnsafe?.user || { id: 999999999, first_name: "Админ (Тест)", username: "local_admin" };
+
+  try {
+    // Проверяем, есть ли уже пользователи в системе
+    const { data: allUsers } = await supabase.from('app_users').select('*');
+
+    let userRecord = (allUsers || []).find(u => Number(u.telegram_id) === Number(tgUser.id));
+
+    if (!userRecord) {
+      // Самый первый зашедший пользователь становится Администратором (владельцем)
+      const isFirstUser = !allUsers || allUsers.length === 0;
+      const newRole = isFirstUser ? 'admin' : 'manager';
+      const fullName = [tgUser.first_name, tgUser.last_name].filter(Boolean).join(' ') || `User ${tgUser.id}`;
+
+      const { data: inserted } = await supabase
+        .from('app_users')
+        .insert([{
+          telegram_id: tgUser.id,
+          full_name: fullName,
+          username: tgUser.username || '',
+          role: newRole
+        }])
+        .select()
+        .single();
+
+      userRecord = inserted || { telegram_id: tgUser.id, full_name: fullName, role: newRole, is_active: true };
+    }
+
+    currentUser = userRecord;
+    applyRoleUI();
+
+    await Promise.all([
+      loadWarehouses(),
+      loadOrders(),
+      loadDriverLocations(),
+      loadUsersList()
+    ]);
+
+    setupRealtimeSubscriptions();
+  } catch (err) {
+    console.error('Ошибка инициализации Supabase:', err);
+    document.getElementById('db-status-badge').textContent = 'Ошибка БД';
+  }
+}
+
+function applyRoleUI() {
+  if (!currentUser) return;
+  const roleNames = { admin: '👑 Админ', driver: '🚚 Водитель', manager: '💼 Менеджер' };
+  document.getElementById('db-status-badge').textContent = roleNames[currentUser.role] || currentUser.role;
+
+  // Вкладку "Админ" показываем только администратору
+  const adminTab = document.getElementById('tab-admin');
+  if (adminTab) {
+    adminTab.style.display = currentUser.role === 'admin' ? 'flex' : 'none';
+  }
+}
+
+// --- 2. REALTIME ПОДПИСКИ SUPABASE ---
+function setupRealtimeSubscriptions() {
+  supabase
+    .channel('public:all-changes')
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, () => loadOrders())
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'warehouses' }, () => loadWarehouses())
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'driver_locations' }, () => loadDriverLocations())
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'app_users' }, () => loadUsersList())
+    .subscribe();
+}
+
+// --- 3. ИНИЦИАЛИЗАЦИЯ GOOGLE MAPS ---
+window.initGoogleMap = function() {
+  gmap = new google.maps.Map(document.getElementById('map'), {
+    center: { lat: 50.4501, lng: 30.5234 },
+    zoom: 11,
+    disableDefaultUI: true,
+    zoomControl: false,
+    clickableIcons: false,
+    gestureHandling: 'greedy'
+  });
+
+  geocoder = new google.maps.Geocoder();
+  trafficLayer = new google.maps.TrafficLayer();
+  sharedInfoWindow = new google.maps.InfoWindow();
+
+  gmap.addListener('click', function(e) {
+    if (!pickTarget) return;
+    const lat = e.latLng.lat().toFixed(6);
+    const lng = e.latLng.lng().toFixed(6);
+
+    if (pickTarget === 'warehouse') {
+      document.getElementById('wh-coords').value = `${lat}, ${lng}`;
+    } else if (pickTarget === 'order') {
+      document.getElementById('ord-lat').value = lat;
+      document.getElementById('ord-lng').value = lng;
+      document.getElementById('geo-suggestions').classList.remove('open');
+      document.getElementById('ord-coords-status').innerHTML = `<span style="color:#059669;font-weight:600;">✅ Точка выбрана: ${lat}, ${lng}</span>`;
+      if (!document.getElementById('ord-address').value.trim()) {
+        document.getElementById('ord-address').value = `Точка на карте (${lat}, ${lng})`;
+      }
+    }
+
+    if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+    cancelPickMode();
+  });
+
+  renderWarehousesOnMap();
+  renderDriversOnMap();
+};
+
+// --- 4. ЖИВАЯ ТРАНСЛЯЦИЯ ГЕОПОЗИЦИИ ДЛЯ МЕНЕДЖЕРОВ ---
+window.toggleGpsBroadcast = function() {
+  if (isGpsTracking) {
+    stopGpsBroadcast();
+  } else {
+    startGpsBroadcast();
+  }
+};
+
+function startGpsBroadcast() {
+  if (!navigator.geolocation) {
+    alert('Геолокация не поддерживается на этом устройстве.');
+    return;
+  }
+  isGpsTracking = true;
+  updateGpsUi();
+  sendCurrentGpsPosition();
+  gpsTimerId = setInterval(sendCurrentGpsPosition, CONFIG.GPS_INTERVAL_MS);
+}
+
+async function stopGpsBroadcast() {
+  isGpsTracking = false;
+  if (gpsTimerId) clearInterval(gpsTimerId);
+  gpsTimerId = null;
+  updateGpsUi();
+
+  if (currentUser) {
+    await supabase
+      .from('driver_locations')
+      .update({ is_online: false, updated_at: new Date().toISOString() })
+      .eq('driver_id', currentUser.telegram_id);
+  }
+}
+
+function sendCurrentGpsPosition() {
+  navigator.geolocation.getCurrentPosition(
+    async (pos) => {
+      if (!currentUser) return;
+      const lat = pos.coords.latitude;
+      const lng = pos.coords.longitude;
+      const speedKmh = pos.coords.speed ? Math.round(pos.coords.speed * 3.6) : 0;
+
+      await supabase.from('driver_locations').upsert({
+        driver_id: currentUser.telegram_id,
+        driver_name: currentUser.full_name,
+        lat,
+        lng,
+        speed: speedKmh,
+        is_online: true,
+        updated_at: new Date().toISOString()
+      });
+
+      const statusEl = document.getElementById('gps-status-text');
+      if (statusEl) {
+        const time = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        statusEl.textContent = `В эфире • обновлено в ${time} (${speedKmh} км/ч)`;
+      }
+    },
+    (err) => {
+      const statusEl = document.getElementById('gps-status-text');
+      if (statusEl) statusEl.textContent = 'Нет доступа к GPS — проверь разрешения';
+    },
+    { enableHighAccuracy: true, timeout: 10000 }
+  );
+}
+
+function updateGpsUi() {
+  const bar = document.getElementById('gps-broadcast-bar');
+  const btn = document.getElementById('gps-toggle-btn');
+  const statusEl = document.getElementById('gps-status-text');
+  if (!bar || !btn) return;
+
+  if (isGpsTracking) {
+    bar.classList.add('live');
+    btn.className = 'wh-btn wh-btn-del';
+    btn.style.marginLeft = '0';
+    btn.textContent = '⏹️ Стоп';
+    statusEl.textContent = 'Определяю координаты...';
+  } else {
+    bar.classList.remove('live');
+    btn.className = 'wh-btn wh-btn-map';
+    btn.textContent = '📡 Включить эфир';
+    statusEl.textContent = 'Менеджеры не видят машину';
+  }
+}
+
+async function loadDriverLocations() {
+  const { data } = await supabase.from('driver_locations').select('*');
+  driverLocations = data || [];
+  renderDriversOnMap();
+  renderAdminLiveMonitor();
+}
+
+function renderDriversOnMap() {
+  if (!gmap) return;
+  gDriverMarkers.forEach(m => m.setMap(null));
+  gDriverMarkers = [];
+
+  driverLocations.forEach(d => {
+    if (!d.is_online) return;
+    const updatedTime = new Date(d.updated_at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+    const marker = new google.maps.Marker({
+      position: { lat: d.lat, lng: d.lng },
+      map: gmap,
+      title: `🚚 ${d.driver_name}`,
+      label: { text: '🚚', fontSize: '18px' },
+      zIndex: 999
+    });
+    marker.addListener('click', () => {
+      sharedInfoWindow.setContent(`
+        <div style="color:#111; font-size:13px;">
+          <b>🚚 ${d.driver_name}</b><br>
+          Скорость: <b>${d.speed || 0} км/ч</b><br>
+          Обновлено: ${updatedTime}
+        </div>
+      `);
+      sharedInfoWindow.open(gmap, marker);
+    });
+    gDriverMarkers.push(marker);
+  });
+}
+
+// --- 5. РАБОТА СО СКЛАДАМИ В SUPABASE ---
+async function loadWarehouses() {
+  const { data } = await supabase.from('warehouses').select('*').order('id', { ascending: true });
+  warehouses = data || [];
+  document.getElementById('wh-count-tab').textContent = warehouses.length;
+  renderWarehousesList();
+  renderWarehousesOnMap();
+  renderOrderWarehouseChips();
+  populateStartSelect();
+}
+
+function renderWarehousesOnMap() {
+  if (!gmap) return;
+  gWhMarkers.forEach(m => m.setMap(null));
+  gWhMarkers = [];
+
+  warehouses.forEach(w => {
+    const marker = new google.maps.Marker({
+      position: { lat: w.lat, lng: w.lng },
+      map: gmap,
+      title: w.name,
+      icon: {
+        path: google.maps.SymbolPath.CIRCLE,
+        scale: 7,
+        fillColor: '#2563eb',
+        fillOpacity: 0.9,
+        strokeColor: '#ffffff',
+        strokeWeight: 2
+      }
+    });
+
+    const popupHtml = `
+      <div style="color:#111; font-size:13px; max-width:220px;">
+        <b>🏭 ${w.name}</b><br>
+        ${w.note ? `<span style="color:#d97706;">🔑 ${w.note}</span><br>` : ''}
+        ${w.phone ? `<div style="margin-top:4px;">📞 <span style="user-select:all;-webkit-user-select:all;font-weight:600;">${w.phone}</span></div>` : ''}
+        <button type="button" onclick="window.openExternalNav(${w.lat}, ${w.lng})" style="margin-top:6px;padding:4px 8px;border:none;border-radius:6px;background:#2563eb;color:#fff;font-weight:600;cursor:pointer;">🧭 Поехать</button>
+      </div>
+    `;
+    marker.addListener('click', () => {
+      sharedInfoWindow.setContent(popupHtml);
+      sharedInfoWindow.open(gmap, marker);
+    });
+    gWhMarkers.push(marker);
+  });
+}
+
+window.renderWarehousesList = function() {
+  const query = (document.getElementById('wh-search')?.value || '').toLowerCase().trim();
+  const listEl = document.getElementById('warehouses-list');
+
+  const filtered = warehouses.filter(w =>
+    w.name.toLowerCase().includes(query) ||
+    (w.phone && w.phone.toLowerCase().includes(query)) ||
+    (w.note && w.note.toLowerCase().includes(query))
+  );
+
+  if (filtered.length === 0) {
+    listEl.innerHTML = '<div style="text-align:center; color:#888; font-size:13px; padding:20px;">Ничего не найдено.</div>';
+    return;
+  }
+
+  listEl.innerHTML = filtered.map(w => {
+    const safePhone = (w.phone || '').replace(/'/g, "\\'");
+    return `
+      <div class="wh-item">
+        <div class="wh-header">
+          <div class="wh-name">🏭 ${w.name}</div>
+        </div>
+        ${w.note ? `<div class="wh-note-badge">🔑 ${w.note}</div>` : ''}
+        ${w.phone ? `
+          <div class="wh-phone-row">
+            <span class="wh-phone-text">📞 ${w.phone}</span>
+            <button type="button" class="wh-copy-btn" onclick="window.copyText('${safePhone}', this)">📋 Копировать</button>
+          </div>
+        ` : ''}
+        <div class="wh-meta">🌐 ${w.lat}, ${w.lng}</div>
+        <div class="wh-actions">
+          <button type="button" class="wh-btn wh-btn-map" onclick="window.focusPoint(${w.lat}, ${w.lng})">📍 Карта</button>
+          <button type="button" class="wh-btn wh-btn-nav" onclick="window.openExternalNav(${w.lat}, ${w.lng})">🧭 Ехать</button>
+          <button type="button" class="wh-btn wh-btn-edit" onclick="window.editWarehouse(${w.id})">✏️ Изм.</button>
+          <button type="button" class="wh-btn wh-btn-del" onclick="window.deleteWarehouse(${w.id})">🗑️</button>
+        </div>
+      </div>
+    `;
+  }).join('');
+};
+
+window.saveWarehouse = async function() {
+  const editId = document.getElementById('wh-edit-id').value;
+  const name = document.getElementById('wh-name').value.trim();
+  const phone = document.getElementById('wh-phone').value.trim();
+  const coordsRaw = document.getElementById('wh-coords').value.trim();
+  const note = document.getElementById('wh-note').value.trim();
+
+  if (!name || !coordsRaw) {
+    alert('Укажи название склада и координаты!');
+    return;
+  }
+  const parts = coordsRaw.split(',').map(s => parseFloat(s.trim()));
+  if (parts.length !== 2 || isNaN(parts[0]) || isNaN(parts[1])) {
+    alert('Неверный формат координат.');
+    return;
+  }
+
+  if (editId) {
+    await supabase.from('warehouses').update({ name, phone, lat: parts[0], lng: parts[1], note }).eq('id', editId);
+  } else {
+    await supabase.from('warehouses').insert([{ name, phone, lat: parts[0], lng: parts[1], note }]);
+  }
+
+  window.resetWhForm();
+  if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+  await loadWarehouses();
+};
+
+window.editWarehouse = function(id) {
+  const w = warehouses.find(item => item.id === id);
+  if (!w) return;
+  document.getElementById('wh-edit-id').value = w.id;
+  document.getElementById('wh-name').value = w.name || '';
+  document.getElementById('wh-phone').value = w.phone || '';
+  document.getElementById('wh-coords').value = `${w.lat}, ${w.lng}`;
+  document.getElementById('wh-note').value = w.note || '';
+  document.getElementById('form-title').textContent = `✏️ Редактировать: ${w.name}`;
+  document.getElementById('save-wh-btn').textContent = 'Сохранить изменения';
+  document.getElementById('cancel-edit-btn').style.display = 'inline-flex';
+  window.toggleAddForm(true);
+  document.getElementById('warehouses-scroll').scrollTo({ top: 0, behavior: 'smooth' });
+};
+
+window.deleteWarehouse = async function(id) {
+  if (!confirm('Удалить этот склад из общей базы?')) return;
+  await supabase.from('warehouses').delete().eq('id', id);
+  await loadWarehouses();
+};
+
+// --- 6. РАБОТА С ЗАКАЗАМИ В SUPABASE ---
+async function loadOrders() {
+  const { data } = await supabase
+    .from('orders')
+    .select('*')
+    .eq('delivery_date', todayStr)
+    .order('created_at', { ascending: true });
+
+  orders = data || [];
+  document.getElementById('orders-count').textContent = `Заказов: ${orders.length}`;
+  document.getElementById('ord-list-count').textContent = orders.length;
+  document.getElementById('clear-orders-btn').style.display = orders.length > 0 ? 'inline-flex' : 'none';
+  document.getElementById('build-route-block').style.display = orders.length > 0 ? 'block' : 'none';
+
+  const listEl = document.getElementById('orders-list');
+  if (orders.length === 0) {
+    listEl.innerHTML = '<div style="text-align:center; color:#888; font-size:13px; padding:16px;">Заказов на сегодня пока нет. Добавь первый выше.</div>';
+    return;
+  }
+
+  listEl.innerHTML = orders.map((o, idx) => {
+    const whTags = (o.warehouse_ids || []).map(whId => {
+      const wh = warehouses.find(w => Number(w.id) === Number(whId));
+      return wh ? `<span class="order-wh-tag">🏭 ${wh.name}</span>` : '';
+    }).join('');
+
+    const isDelivered = o.status === 'delivered';
+
+    return `
+      <div class="order-item ${isDelivered ? 'delivered' : ''}">
+        <div class="order-top">
+          <div class="order-title">${idx + 1}. ${o.address}</div>
+          <div style="display:flex; gap:4px;">
+            <button type="button" class="wh-btn ${isDelivered ? 'wh-btn-edit' : 'wh-btn-map'}" style="padding:4px 8px;" onclick="window.toggleOrderDelivered(${o.id}, '${o.status}')">${isDelivered ? '↩️' : '✅'}</button>
+            <button type="button" class="wh-btn wh-btn-del" style="padding:4px 8px;" onclick="window.deleteOrder(${o.id})">✕</button>
+          </div>
+        </div>
+        ${o.note ? `<div style="font-size:12px; color:#6b7280; margin-top:3px;">💬 ${o.note}</div>` : ''}
+        <div class="order-wh-tags">
+          ${whTags || '<span class="order-wh-tag ready">✅ Товар уже в машине</span>'}
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+window.addOrder = async function() {
+  const address = document.getElementById('ord-address').value.trim();
+  const note = document.getElementById('ord-note').value.trim();
+  let lat = parseFloat(document.getElementById('ord-lat').value);
+  let lng = parseFloat(document.getElementById('ord-lng').value);
+
+  if (!address) {
+    alert('Укажи адрес клиента!');
+    return;
+  }
+
+  if (isNaN(lat) || isNaN(lng)) {
+    await window.geocodeClientAddress(true);
+    lat = parseFloat(document.getElementById('ord-lat').value);
+    lng = parseFloat(document.getElementById('ord-lng').value);
+    if (isNaN(lat) || isNaN(lng)) {
+      alert('Не удалось определить координаты адреса. Нажми кнопку 📍 и укажи точку на карте.');
+      return;
+    }
+  }
+
+  const finalAddress = document.getElementById('ord-address').value.trim();
+
+  await supabase.from('orders').insert([{
+    delivery_date: todayStr,
+    address: finalAddress,
+    lat,
+    lng,
+    note,
+    warehouse_ids: Array.from(selectedWhForOrder),
+    status: 'new',
+    created_by: currentUser?.telegram_id || null
+  }]);
+
+  document.getElementById('ord-address').value = '';
+  document.getElementById('ord-note').value = '';
+  document.getElementById('ord-lat').value = '';
+  document.getElementById('ord-lng').value = '';
+  document.getElementById('ord-wh-filter').value = '';
+  document.getElementById('geo-suggestions').classList.remove('open');
+  document.getElementById('ord-coords-status').textContent = 'Укажи адрес и нажми «Найти» или отметь точкой 📍 на карте';
+  selectedWhForOrder.clear();
+
+  if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+  renderOrderWarehouseChips();
+  await loadOrders();
+};
+
+window.toggleOrderDelivered = async function(id, currentStatus) {
+  const nextStatus = currentStatus === 'delivered' ? 'new' : 'delivered';
+  await supabase.from('orders').update({ status: nextStatus }).eq('id', id);
+  await loadOrders();
+};
+
+window.deleteOrder = async function(id) {
+  await supabase.from('orders').delete().eq('id', id);
+  await loadOrders();
+};
+
+window.clearAllOrders = async function() {
+  if (!confirm('Удалить все заказы за сегодня из общей базы?')) return;
+  await supabase.from('orders').delete().eq('delivery_date', todayStr);
+  builtRouteSteps = [];
+  clearRouteOverlays();
+  document.getElementById('route-result-container').style.display = 'none';
+  document.getElementById('route-summary-bar').classList.remove('active');
+  await loadOrders();
+};
+
+// --- 7. ПАНЕЛЬ АДМИНИСТРАТОРА (УПРАВЛЕНИЕ ПОЛЬЗОВАТЕЛЯМИ И МОНИТОРИНГ) ---
+async function loadUsersList() {
+  const { data } = await supabase.from('app_users').select('*').order('created_at', { ascending: true });
+  const users = data || [];
+  const listEl = document.getElementById('admin-users-list');
+  if (!listEl) return;
+
+  listEl.innerHTML = users.map(u => `
+    <div class="user-item">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <div>
+          <div style="font-weight:600; font-size:14px;">${u.full_name}</div>
+          <div style="font-size:11px; color:#6b7280;">ID: ${u.telegram_id} ${u.username ? `(@${u.username})` : ''}</div>
+        </div>
+        <select style="width:auto; padding:5px 8px; font-size:12px;" onchange="window.changeUserRole(${u.telegram_id}, this.value)">
+          <option value="admin" ${u.role === 'admin' ? 'selected' : ''}>👑 Админ</option>
+          <option value="driver" ${u.role === 'driver' ? 'selected' : ''}>🚚 Водитель</option>
+          <option value="manager" ${u.role === 'manager' ? 'selected' : ''}>💼 Менеджер</option>
+        </select>
+      </div>
+    </div>
+  `).join('');
+}
+
+window.addUserManually = async function() {
+  const tgId = parseInt(document.getElementById('admin-new-tgid').value.trim(), 10);
+  const name = document.getElementById('admin-new-name').value.trim();
+  const role = document.getElementById('admin-new-role').value;
+
+  if (!tgId || !name) {
+    alert('Укажи числовой Telegram ID и имя сотрудника.');
+    return;
+  }
+
+  await supabase.from('app_users').upsert({
+    telegram_id: tgId,
+    full_name: name,
+    role
+  });
+
+  document.getElementById('admin-new-tgid').value = '';
+  document.getElementById('admin-new-name').value = '';
+  if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+  await loadUsersList();
+};
+
+window.changeUserRole = async function(tgId, newRole) {
+  await supabase.from('app_users').update({ role: newRole }).eq('telegram_id', tgId);
+  if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+};
+
+function renderAdminLiveMonitor() {
+  const el = document.getElementById('admin-live-drivers');
+  if (!el) return;
+  const activeDrivers = driverLocations.filter(d => d.is_online);
+  if (activeDrivers.length === 0) {
+    el.innerHTML = '<div style="font-size:12px; color:#6b7280;">Сейчас ни один водитель не транслирует геопозицию.</div>';
+    return;
+  }
+  el.innerHTML = activeDrivers.map(d => {
+    const time = new Date(d.updated_at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+    return `
+      <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 0; border-bottom:1px solid rgba(128,128,128,0.12);">
+        <div>
+          <div style="font-weight:600; font-size:13px;">🚚 ${d.driver_name}</div>
+          <div style="font-size:11px; color:#059669;">Онлайн (${time}) • ${d.speed || 0} км/ч</div>
+        </div>
+        <button type="button" class="wh-btn wh-btn-map" onclick="window.focusPoint(${d.lat}, ${d.lng})">📍 На карте</button>
+      </div>
+    `;
+  }).join('');
+}
+
+// --- 8. ГЕОКОДИРОВАНИЕ И ПОСТРОЕНИЕ МАРШРУТА ---
+window.selectGeoCandidate = function(lat, lng, fullLabel) {
+  document.getElementById('ord-lat').value = lat.toFixed(6);
+  document.getElementById('ord-lng').value = lng.toFixed(6);
+  document.getElementById('ord-address').value = fullLabel;
+  document.getElementById('geo-suggestions').classList.remove('open');
+  document.getElementById('ord-coords-status').innerHTML = `<span style="color:#059669;font-weight:600;">✅ Google Maps: ${lat.toFixed(5)}, ${lng.toFixed(5)}</span>`;
+  if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+};
+
+window.geocodeClientAddress = function(autoSelectFirst = false) {
+  return new Promise((resolve) => {
+    const rawAddr = document.getElementById('ord-address').value.trim();
+    const statusEl = document.getElementById('ord-coords-status');
+    const sugBox = document.getElementById('geo-suggestions');
+    const btn = document.getElementById('geo-btn');
+
+    sugBox.classList.remove('open');
+    sugBox.innerHTML = '';
+
+    if (!rawAddr) {
+      statusEl.innerHTML = '<span style="color:#dc2626;">Введи улицу и номер дома</span>';
+      return resolve(false);
+    }
+
+    const coordMatch = rawAddr.match(/(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/);
+    if (coordMatch) {
+      window.selectGeoCandidate(parseFloat(coordMatch[1]), parseFloat(coordMatch[2]), rawAddr);
+      return resolve(true);
+    }
+
+    if (!geocoder) return resolve(false);
+
+    btn.disabled = true;
+    btn.textContent = '⏳...';
+    statusEl.textContent = 'Поиск адреса в Google Картах...';
+
+    const query = rawAddr.toLowerCase().includes('київ') || rawAddr.toLowerCase().includes('киев')
+      ? rawAddr
+      : `${rawAddr}, Київська область, Україна`;
+
+    const kyivBounds = new google.maps.LatLngBounds(
+      new google.maps.LatLng(50.10, 29.80),
+      new google.maps.LatLng(50.80, 31.20)
+    );
+
+    geocoder.geocode({
+      address: query,
+      bounds: kyivBounds,
+      componentRestrictions: { country: 'UA' },
+      language: 'ru'
+    }, function(results, status) {
+      btn.disabled = false;
+      btn.textContent = '🔍 Найти';
+
+      if (status === 'OK' && results && results.length > 0) {
+        const parsed = results.slice(0, 5).map(r => {
+          const loc = r.geometry.location;
+          const shortAddr = r.formatted_address.replace(', Украина', '').replace(', Україна', '');
+          return { lat: loc.lat(), lng: loc.lng(), title: shortAddr };
+        });
+
+        if (parsed.length === 1 || autoSelectFirst) {
+          window.selectGeoCandidate(parsed[0].lat, parsed[0].lng, parsed[0].title);
+          return resolve(true);
+        } else {
+          document.getElementById('ord-lat').value = parsed[0].lat.toFixed(6);
+          document.getElementById('ord-lng').value = parsed[0].lng.toFixed(6);
+          statusEl.innerHTML = `<span style="color:#059669;font-weight:600;">✅ Выбран 1-й вариант (или уточни ниже):</span>`;
+          sugBox.innerHTML = parsed.map(item => {
+            const safeTitle = item.title.replace(/'/g, "\\'");
+            return `<div class="geo-sug-item" onclick="window.selectGeoCandidate(${item.lat}, ${item.lng}, '${safeTitle}')"><b>${item.title}</b></div>`;
+          }).join('');
+          sugBox.classList.add('open');
+          return resolve(true);
+        }
+      } else {
+        statusEl.innerHTML = '<span style="color:#d97706;">⚠️ Не найдено по тексту. Нажми 📍 рядом и укажи точку на карте.</span>';
+        return resolve(false);
+      }
+    });
+  });
+};
+
+window.renderOrderWarehouseChips = function() {
+  const filter = (document.getElementById('ord-wh-filter')?.value || '').toLowerCase().trim();
+  const container = document.getElementById('ord-wh-chips');
+  const filtered = warehouses.filter(w => w.name.toLowerCase().includes(filter));
+
+  container.innerHTML = filtered.map(w => {
+    const isSel = selectedWhForOrder.has(w.id);
+    return `<div class="wh-chip ${isSel ? 'selected' : ''}" onclick="window.toggleOrderWarehouse(${w.id})">${isSel ? '✓ ' : ''}${w.name}</div>`;
+  }).join('');
+};
+
+window.toggleOrderWarehouse = function(whId) {
+  if (selectedWhForOrder.has(whId)) selectedWhForOrder.delete(whId);
+  else selectedWhForOrder.add(whId);
+  if (tg.HapticFeedback) tg.HapticFeedback.selectionChanged();
+  window.renderOrderWarehouseChips();
+};
+
+function haversineDist(lat1, lng1, lat2, lng2) {
+  const R = 6371;
+  const dLat = (lat2 - lat1) * Math.PI / 180;
+  const dLng = (lng2 - lng1) * Math.PI / 180;
+  const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+            Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+            Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function getStartCoordinates() {
+  return new Promise((resolve) => {
+    const val = document.getElementById('start-point-select').value;
+    if (val.startsWith('wh_')) {
+      const id = parseInt(val.replace('wh_', ''), 10);
+      const wh = warehouses.find(w => Number(w.id) === id);
+      if (wh) return resolve({ lat: wh.lat, lng: wh.lng, label: wh.name });
+    }
+    if (val === 'gps' && navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude, label: 'Текущая позиция' }),
+        () => resolve(CONFIG.DEFAULT_START),
+        { timeout: 4000 }
+      );
+    } else {
+      resolve(CONFIG.DEFAULT_START);
+    }
+  });
+}
+
+window.buildOptimalRoute = async function() {
+  const activeOrders = orders.filter(o => o.status !== 'delivered');
+  if (activeOrders.length === 0) {
+    alert('Нет активных (недоставленных) заказов на сегодня.');
+    return;
+  }
+  const btn = document.getElementById('build-btn');
+  btn.disabled = true;
+  btn.textContent = '⏳ Считаю маршрут...';
+
+  try {
+    const startPos = await getStartCoordinates();
+    const requiredWarehouseIds = new Set();
+    activeOrders.forEach(o => (o.warehouse_ids || []).forEach(id => requiredWarehouseIds.add(Number(id))));
+
+    const pendingWarehouses = Array.from(requiredWarehouseIds)
+      .map(id => warehouses.find(w => Number(w.id) === id))
+      .filter(Boolean);
+
+    const visitedWhIds = new Set();
+    const pendingOrders = activeOrders.map((o, i) => ({ ...o, orderNum: i + 1 }));
+
+    let curLat = startPos.lat;
+    let curLng = startPos.lng;
+    const steps = [];
+
+    while (pendingWarehouses.length > 0 || pendingOrders.length > 0) {
+      const readyOrders = pendingOrders.filter(o =>
+        (o.warehouse_ids || []).every(whId => visitedWhIds.has(Number(whId)))
+      );
+
+      let bestCandidate = null;
+      let bestDist = Infinity;
+
+      pendingWarehouses.forEach((wh, idx) => {
+        const d = haversineDist(curLat, curLng, wh.lat, wh.lng);
+        if (d < bestDist) {
+          bestDist = d;
+          bestCandidate = { type: 'warehouse', item: wh, idx };
+        }
+      });
+
+      readyOrders.forEach((ord) => {
+        const d = haversineDist(curLat, curLng, ord.lat, ord.lng);
+        if (d < bestDist) {
+          bestDist = d;
+          bestCandidate = { type: 'client', item: ord };
+        }
+      });
+
+      if (!bestCandidate) break;
+
+      if (bestCandidate.type === 'warehouse') {
+        const wh = bestCandidate.item;
+        visitedWhIds.add(Number(wh.id));
+        pendingWarehouses.splice(bestCandidate.idx, 1);
+
+        const ordersForThisWh = activeOrders
+          .map((o, i) => ({ num: i + 1, address: o.address, hasWh: (o.warehouse_ids || []).map(Number).includes(Number(wh.id)) }))
+          .filter(x => x.hasWh);
+
+        steps.push({
+          type: 'warehouse',
+          title: `Забрать товар: ${wh.name}`,
+          subtitle: `Для заказов: ${ordersForThisWh.map(x => `№${x.num} (${x.address.split(',')[0]})`).join(', ')}`,
+          note: wh.note,
+          phone: wh.phone,
+          lat: wh.lat,
+          lng: wh.lng,
+          done: false
+        });
+        curLat = wh.lat;
+        curLng = wh.lng;
+      } else {
+        const ord = bestCandidate.item;
+        const pIdx = pendingOrders.findIndex(x => x.id === ord.id);
+        if (pIdx !== -1) pendingOrders.splice(pIdx, 1);
+
+        steps.push({
+          type: 'client',
+          orderId: ord.id,
+          title: `Доставка №${ord.orderNum}: ${ord.address}`,
+          subtitle: ord.note || 'Отдать заказ клиенту',
+          note: '',
+          phone: '',
+          lat: ord.lat,
+          lng: ord.lng,
+          done: false
+        });
+        curLat = ord.lat;
+        curLng = ord.lng;
+      }
+    }
+
+    builtRouteSteps = steps;
+    await drawRouteOnMapAndList(startPos, steps);
+    if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '🚀 Пересчитать маршрут';
+  }
+};
+
+function clearRouteOverlays() {
+  gRouteOverlays.forEach(item => item.setMap(null));
+  gRouteOverlays = [];
+}
+
+async function drawRouteOnMapAndList(startPos, steps) {
+  clearRouteOverlays();
+  const bounds = gmap ? new google.maps.LatLngBounds() : null;
+
+  if (gmap) {
+    const startLatLng = { lat: startPos.lat, lng: startPos.lng };
+    bounds.extend(startLatLng);
+    const startMarker = new google.maps.Marker({
+      position: startLatLng,
+      map: gmap,
+      label: { text: 'S', color: '#ffffff', fontWeight: 'bold', fontSize: '12px' },
+      icon: { path: google.maps.SymbolPath.CIRCLE, scale: 13, fillColor: '#111827', fillOpacity: 1, strokeColor: '#ffffff', strokeWeight: 2 },
+      zIndex: 500
+    });
+    gRouteOverlays.push(startMarker);
+  }
+
+  const coordsList = [`${startPos.lng},${startPos.lat}`];
+  steps.forEach((st, idx) => {
+    coordsList.push(`${st.lng},${st.lat}`);
+    if (gmap) {
+      const pos = { lat: st.lat, lng: st.lng };
+      bounds.extend(pos);
+      const m = new google.maps.Marker({
+        position: pos,
+        map: gmap,
+        label: { text: String(idx + 1), color: '#ffffff', fontWeight: 'bold', fontSize: '12px' },
+        icon: {
+          path: google.maps.SymbolPath.CIRCLE,
+          scale: 14,
+          fillColor: st.type === 'warehouse' ? '#2563eb' : '#10b981',
+          fillOpacity: 1,
+          strokeColor: '#ffffff',
+          strokeWeight: 2
+        },
+        zIndex: 600 + idx
+      });
+      m.addListener('click', () => {
+        sharedInfoWindow.setContent(`<b>${idx + 1}. ${st.title}</b><br>${st.subtitle}`);
+        sharedInfoWindow.open(gmap, m);
+      });
+      gRouteOverlays.push(m);
+    }
+  });
+
+  let distKm = 0;
+  let durMin = 0;
+  try {
+    const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${coordsList.join(';')}?overview=full&geometries=geojson`;
+    const res = await fetch(osrmUrl);
+    const data = await res.json();
+    if (data.code === 'Ok' && data.routes && data.routes.length > 0) {
+      const route = data.routes[0];
+      distKm = (route.distance / 1000).toFixed(1);
+      durMin = Math.round(route.duration / 60);
+      if (gmap && route.geometry?.coordinates) {
+        const path = route.geometry.coordinates.map(c => ({ lat: c[1], lng: c[0] }));
+        const poly = new google.maps.Polyline({ path, geodesic: true, strokeColor: '#2563eb', strokeOpacity: 0.85, strokeWeight: 5, map: gmap });
+        gRouteOverlays.push(poly);
+        gmap.fitBounds(bounds, 45);
+      }
+    } else {
+      throw new Error('OSRM fallback');
+    }
+  } catch (e) {
+    const latlngs = [{ lat: startPos.lat, lng: startPos.lng }, ...steps.map(s => ({ lat: s.lat, lng: s.lng }))];
+    for (let i = 0; i < latlngs.length - 1; i++) {
+      distKm += haversineDist(latlngs[i].lat, latlngs[i].lng, latlngs[i + 1].lat, latlngs[i + 1].lng) * 1.25;
+    }
+    distKm = distKm.toFixed(1);
+    durMin = Math.round(distKm * 1.8);
+    if (gmap) {
+      const poly = new google.maps.Polyline({ path: latlngs, geodesic: true, strokeColor: '#2563eb', strokeOpacity: 0.75, strokeWeight: 4, map: gmap });
+      gRouteOverlays.push(poly);
+      gmap.fitBounds(bounds, 45);
+    }
+  }
+
+  const statsText = `~${distKm} км • ~${durMin} мин в пути`;
+  document.getElementById('route-stats-inline').textContent = statsText;
+  document.getElementById('map-route-stats').textContent = statsText;
+  document.getElementById('route-summary-bar').classList.add('active');
+  document.getElementById('route-result-container').style.display = 'block';
+  renderRouteStepsList();
+}
+
+window.toggleStepDone = async function(idx) {
+  const st = builtRouteSteps[idx];
+  if (!st) return;
+  st.done = !st.done;
+  if (st.type === 'client' && st.orderId) {
+    await supabase.from('orders').update({ status: st.done ? 'delivered' : 'new' }).eq('id', st.orderId);
+  }
+  if (tg.HapticFeedback) tg.HapticFeedback.impactOccurred('light');
+  renderRouteStepsList();
+};
+
+function renderRouteStepsList() {
+  const container = document.getElementById('route-steps-list');
+  container.innerHTML = builtRouteSteps.map((st, idx) => {
+    const badgeClass = st.type === 'warehouse' ? 'step-wh' : 'step-client';
+    const safePhone = (st.phone || '').replace(/'/g, "\\'");
+    return `
+      <div class="route-step ${st.done ? 'done' : ''}">
+        <div class="step-num ${badgeClass}">${idx + 1}</div>
+        <div class="step-body">
+          <div class="step-title">${st.type === 'warehouse' ? '🏭' : '🏠'} ${st.title}</div>
+          <div class="step-sub">${st.subtitle}</div>
+          ${st.note ? `<div class="wh-note-badge" style="margin-top:4px;">🔑 ${st.note}</div>` : ''}
+          ${st.phone ? `<div style="font-size:12px; margin-top:4px; font-weight:600;">📞 <span style="user-select:all;-webkit-user-select:all;">${st.phone}</span> <button type="button" class="wh-copy-btn" style="padding:2px 6px;font-size:11px;" onclick="window.copyText('${safePhone}', this)">Копир.</button></div>` : ''}
+          <div class="step-actions">
+            <button type="button" class="wh-btn wh-btn-nav" onclick="window.openExternalNav(${st.lat}, ${st.lng})">🧭 Точка в навигаторе</button>
+            <button type="button" class="wh-btn ${st.done ? 'wh-btn-edit' : 'wh-btn-map'}" onclick="window.toggleStepDone(${idx})">${st.done ? '↩️ Вернуть' : '✅ Выполнено'}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  const gmapsContainer = document.getElementById('gmaps-links-container');
+  const chunkSize = 9;
+  const chunks = [];
+  for (let i = 0; i < builtRouteSteps.length; i += chunkSize) {
+    chunks.push(builtRouteSteps.slice(i, i + chunkSize));
+  }
+
+  gmapsContainer.innerHTML = chunks.map((chunk, cIdx) => {
+    const dest = chunk[chunk.length - 1];
+    const waypoints = chunk.slice(0, -1).map(s => `${s.lat},${s.lng}`).join('|');
+    let url = `https://www.google.com/maps/dir/?api=1&destination=${dest.lat},${dest.lng}&travelmode=driving`;
+    if (waypoints) url += `&waypoints=${encodeURIComponent(waypoints)}`;
+    const label = chunks.length > 1
+      ? `🗺️ Открыть в Google Maps (Часть ${cIdx + 1} из ${chunks.length})`
+      : `🗺️ Открыть весь маршрут в Google Maps`;
+    return `<button type="button" class="btn btn-primary" onclick="window.openExternalUrl('${url}')">${label}</button>`;
+  }).join('');
+}
+
+// --- 9. ВСПОМОГАТЕЛЬНЫЕ UI-ФУНКЦИИ ---
+function populateStartSelect() {
+  const sel = document.getElementById('start-point-select');
+  if (!sel) return;
+  const currentVal = sel.value;
+  sel.innerHTML = `
+    <option value="gps">📡 Моя текущая геопозиция (GPS)</option>
+    <option value="obolonsky">🏠 ${CONFIG.DEFAULT_START.label}</option>
+    ${warehouses.map(w => `<option value="wh_${w.id}">🏭 Старт со склада: ${w.name}</option>`).join('')}
+  `;
+  if ([...sel.options].some(o => o.value === currentVal)) sel.value = currentVal;
+}
+
+window.switchTab = function(tab) {
+  document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+  document.getElementById(`screen-${tab}`).classList.add('active');
+  document.getElementById(`tab-${tab}`).classList.add('active');
+  if (tab === 'map' && gmap) {
+    setTimeout(() => google.maps.event.trigger(gmap, 'resize'), 100);
+  }
+};
+
+window.toggleTraffic = function() {
+  if (!gmap || !trafficLayer) return;
+  isTrafficOn = !isTrafficOn;
+  trafficLayer.setMap(isTrafficOn ? gmap : null);
+  document.getElementById('traffic-btn').classList.toggle('active', isTrafficOn);
+};
+
+window.toggleMapType = function() {
+  if (!gmap) return;
+  isHybrid = !isHybrid;
+  gmap.setMapTypeId(isHybrid ? 'hybrid' : 'roadmap');
+  const btn = document.getElementById('maptype-btn');
+  btn.classList.toggle('active', isHybrid);
+  btn.textContent = isHybrid ? '🗺️ Схема' : '🛰️ Спутник';
+};
+
+window.startPickMode = function(target) {
+  pickTarget = target;
+  document.getElementById('pick-banner-text').textContent = target === 'warehouse'
+    ? '📍 Кликни на ворота склада на карте'
+    : '📍 Кликни на дом клиента на карте';
+  document.getElementById('pick-banner').classList.add('active');
+  document.getElementById('map-controls').style.display = 'none';
+  window.switchTab('map');
+};
+
+window.cancelPickMode = function() {
+  const prev = pickTarget;
+  pickTarget = null;
+  document.getElementById('pick-banner').classList.remove('active');
+  document.getElementById('map-controls').style.display = 'flex';
+  if (prev === 'warehouse') {
+    window.switchTab('warehouses');
+    window.toggleAddForm(true);
+  } else {
+    window.switchTab('orders');
+  }
+};
+
+window.toggleAddForm = function(forceOpen = null) {
+  const body = document.getElementById('add-form-body');
+  const arrow = document.getElementById('form-arrow');
+  const shouldOpen = forceOpen !== null ? forceOpen : !body.classList.contains('open');
+  body.classList.toggle('open', shouldOpen);
+  arrow.textContent = shouldOpen ? '▲' : '▼';
+};
+
+window.resetWhForm = function() {
+  document.getElementById('wh-edit-id').value = '';
+  document.getElementById('wh-name').value = '';
+  document.getElementById('wh-phone').value = '';
+  document.getElementById('wh-coords').value = '';
+  document.getElementById('wh-note').value = '';
+  document.getElementById('form-title').textContent = '➕ Добавить новый склад';
+  document.getElementById('save-wh-btn').textContent = 'Сохранить склад';
+  document.getElementById('cancel-edit-btn').style.display = 'none';
+  window.toggleAddForm(false);
+};
+
+window.focusPoint = function(lat, lng) {
+  window.switchTab('map');
+  if (gmap) {
+    gmap.setCenter({ lat, lng });
+    gmap.setZoom(16);
+  }
+};
+
+window.openExternalUrl = function(url) {
+  if (tg && typeof tg.openLink === 'function') tg.openLink(url);
+  else window.open(url, '_blank');
+};
+
+window.openExternalNav = function(lat, lng) {
+  window.openExternalUrl(`https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`);
+};
+
+window.copyText = function(text, btnEl) {
+  if (!text) return;
+  const done = () => {
+    if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+    if (btnEl) {
+      const orig = btnEl.textContent;
+      btnEl.textContent = '✅ Скопировано';
+      setTimeout(() => { btnEl.textContent = orig; }, 1500);
+    }
+  };
+  if (navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(text).then(done);
+  }
+};
+
+// Запуск
+initAuthAndData();
