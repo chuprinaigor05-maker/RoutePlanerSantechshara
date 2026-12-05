@@ -103,14 +103,10 @@
       color: var(--tg-theme-text-color, #111827);
       font-size: 14px;
     }
-    .search-box {
-      margin-bottom: 12px;
-    }
-    .coords-row {
-      display: flex;
-      gap: 8px;
-      align-items: center;
-    }
+    .search-box { margin-bottom: 12px; }
+    .coords-row { display: flex; gap: 8px; align-items: center; }
+    .form-actions { display: flex; gap: 8px; }
+
     .btn {
       width: 100%;
       padding: 11px;
@@ -159,22 +155,30 @@
       font-size: 12px;
       font-weight: 500;
     }
+    .wh-phone-line {
+      margin-top: 6px;
+      font-size: 13px;
+      font-weight: 600;
+      color: #059669;
+    }
     .wh-meta { font-size: 12px; color: var(--tg-theme-hint-color, #6b7280); margin-top: 5px; line-height: 1.4; }
-    .wh-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+    .wh-actions { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; align-items: center; }
     .wh-btn {
       padding: 6px 10px;
       border-radius: 6px;
       font-size: 12px;
       border: none;
       cursor: pointer;
-      font-weight: 500;
+      font-weight: 600;
       text-decoration: none;
       display: inline-flex;
       align-items: center;
       gap: 4px;
     }
+    .wh-btn-call { background: #10b981; color: #ffffff; }
     .wh-btn-map { background: #10b98120; color: #059669; }
     .wh-btn-nav { background: #2563eb20; color: #2563eb; }
+    .wh-btn-edit { background: rgba(128,128,128,0.15); color: var(--tg-theme-text-color, #374151); }
     .wh-btn-del { background: #ef444420; color: #dc2626; margin-left: auto; }
 
     .tab-bar {
@@ -220,27 +224,28 @@
 
   <!-- ЭКРАН 2: БАЗА СКЛАДОВ -->
   <div class="screen" id="screen-warehouses">
-    <div class="scroll-area">
+    <div class="scroll-area" id="warehouses-scroll">
       
       <!-- Поиск по складам -->
       <div class="search-box">
-        <input type="text" id="wh-search" placeholder="🔍 Поиск склада или пароля..." oninput="renderWarehouses()">
+        <input type="text" id="wh-search" placeholder="🔍 Поиск склада, пароля или телефона..." oninput="renderWarehouses()">
       </div>
 
-      <!-- Сворачиваемая форма добавления нового склада -->
+      <!-- Форма добавления / редактирования склада -->
       <div class="card">
         <div class="card-header-toggle" onclick="toggleAddForm()">
-          <span>➕ Добавить новый склад</span>
+          <span id="form-title">➕ Добавить новый склад</span>
           <span id="form-arrow">▼</span>
         </div>
         <div class="form-body" id="add-form-body">
+          <input type="hidden" id="wh-edit-id" value="">
           <div class="input-group">
             <label>Название (например: Склад Гермес)</label>
             <input type="text" id="wh-name" placeholder="Название склада">
           </div>
           <div class="input-group">
-            <label>Адрес / локация</label>
-            <input type="text" id="wh-address" placeholder="Улица, район, ориентир">
+            <label>Телефон кладовщика (для звонка в 1 клик)</label>
+            <input type="tel" id="wh-phone" placeholder="+380671234567">
           </div>
           <div class="input-group">
             <label>Координаты ворот (Широта, Долгота)</label>
@@ -250,10 +255,13 @@
             </div>
           </div>
           <div class="input-group">
-            <label>Примечание / пароль / телефон</label>
-            <input type="text" id="wh-note" placeholder="Пароль на КПП, график, тел...">
+            <label>Примечание / пароль на охране / ворота</label>
+            <input type="text" id="wh-note" placeholder="Пароль на КПП, график, ворота...">
           </div>
-          <button class="btn btn-primary" onclick="saveWarehouse()">Сохранить склад в базу</button>
+          <div class="form-actions">
+            <button class="btn btn-primary" id="save-wh-btn" onclick="saveWarehouse()">Сохранить склад</button>
+            <button class="btn btn-outline" id="cancel-edit-btn" style="display:none; width:auto; padding:0 14px;" onclick="resetForm()">Отмена</button>
+          </div>
         </div>
       </div>
 
@@ -285,38 +293,37 @@
     tg.ready();
     tg.expand();
 
-    // База 30 складов из файла «Склади постачальники.xlsx»
     const DEFAULT_WAREHOUSES = [
-      { id: 1, name: "Коломиец (Основний склад)", address: "Основний склад", lat: 50.540481, lng: 30.642837, note: "Позвонити в дзвоник" },
-      { id: 2, name: "Коломиец (Другий склад)", address: "Другий склад", lat: 50.559386, lng: 30.638979, note: "за попередньою домовленістю" },
-      { id: 3, name: "Агромат (Академ)", address: "Академ", lat: 50.471409, lng: 30.349912, note: "" },
-      { id: 4, name: "Ростекс (Даринок)", address: "Даринок", lat: 50.454122, lng: 30.641796, note: "на шлагбаумі взяти пропуск пароль Модифікат" },
-      { id: 5, name: "Кронер (Бортничі)", address: "Бортничі", lat: 50.39614, lng: 30.685281, note: "" },
-      { id: 6, name: "Кронер (Бориспільська)", address: "Бориспільська", lat: 50.432111, lng: 30.664105, note: "" },
-      { id: 7, name: "Агромат (Чайки)", address: "Чайки", lat: 50.437955, lng: 30.30703, note: "" },
-      { id: 8, name: "Аквадеми", address: "", lat: 50.437405, lng: 30.674833, note: "" },
-      { id: 9, name: "Ларис (Полотенчики)", address: "Полотенчики", lat: 50.371496, lng: 30.325617, note: "" },
-      { id: 10, name: "Керамомаркет", address: "", lat: 50.413355, lng: 30.608611, note: "пароль Керамомаркет" },
-      { id: 11, name: "Леокерамика", address: "", lat: 50.451594, lng: 30.402597, note: "" },
-      { id: 12, name: "ГазБуд", address: "", lat: 50.452747, lng: 30.401904, note: "" },
-      { id: 13, name: "Бойлерон", address: "", lat: 50.491569, lng: 30.483483, note: "" },
-      { id: 14, name: "MCH", address: "", lat: 50.407582, lng: 30.535269, note: "пароль Аквалита/MCH" },
-      { id: 15, name: "Серго (Склад 4)", address: "Склад 4", lat: 50.425028, lng: 30.336055, note: "на охороні сказати що на Серго" },
-      { id: 16, name: "Аквародос", address: "", lat: 50.550661, lng: 30.617378, note: "" },
-      { id: 17, name: "Бульбашка", address: "", lat: 50.404126, lng: 30.541307, note: "" },
-      { id: 18, name: "Тека", address: "", lat: 50.460288, lng: 30.645396, note: "" },
-      { id: 19, name: "Wizard", address: "", lat: 50.481939, lng: 30.485012, note: "" },
-      { id: 20, name: "Керамис/гермес", address: "", lat: 50.444751, lng: 30.401003, note: "" },
-      { id: 21, name: "Венс (Гагарина/Каденюка)", address: "Гагарина/Каденюка", lat: 50.447419, lng: 30.62765, note: "" },
-      { id: 22, name: "Венс (Братиславська)", address: "Братиславська", lat: 50.476398, lng: 30.61763, note: "" },
-      { id: 23, name: "GM", address: "", lat: 50.390507, lng: 30.342089, note: "" },
-      { id: 24, name: "Антей", address: "", lat: 50.349048, lng: 30.547882, note: "Зайти до охорони взяти пропуск" },
-      { id: 25, name: "Новий світ", address: "", lat: 50.487539, lng: 30.446682, note: "" },
-      { id: 26, name: "Будмагазин", address: "", lat: 50.436934, lng: 30.350685, note: "Вхід в ЖК через калітку" },
-      { id: 27, name: "Кондеи (на Перемоги)", address: "на Перемоги", lat: 50.443194, lng: 30.363884, note: "" },
-      { id: 28, name: "Білий кіт", address: "", lat: 50.434334, lng: 30.394633, note: "" },
-      { id: 29, name: "Витра", address: "", lat: 50.5265, lng: 30.813139, note: "" },
-      { id: 30, name: "БульБуль", address: "", lat: 50.448299, lng: 30.409212, note: "" }
+      { id: 1, name: "Коломиец (Основний склад)", phone: "", lat: 50.540481, lng: 30.642837, note: "Позвонити в дзвоник" },
+      { id: 2, name: "Коломиец (Другий склад)", phone: "", lat: 50.559386, lng: 30.638979, note: "за попередньою домовленістю" },
+      { id: 3, name: "Агромат (Академ)", phone: "", lat: 50.471409, lng: 30.349912, note: "" },
+      { id: 4, name: "Ростекс (Даринок)", phone: "", lat: 50.454122, lng: 30.641796, note: "на шлагбаумі взяти пропуск пароль Модифікат" },
+      { id: 5, name: "Кронер (Бортничі)", phone: "", lat: 50.39614, lng: 30.685281, note: "" },
+      { id: 6, name: "Кронер (Бориспільська)", phone: "", lat: 50.432111, lng: 30.664105, note: "" },
+      { id: 7, name: "Агромат (Чайки)", phone: "", lat: 50.437955, lng: 30.30703, note: "" },
+      { id: 8, name: "Аквадеми", phone: "", lat: 50.437405, lng: 30.674833, note: "" },
+      { id: 9, name: "Ларис (Полотенчики)", phone: "", lat: 50.371496, lng: 30.325617, note: "" },
+      { id: 10, name: "Керамомаркет", phone: "", lat: 50.413355, lng: 30.608611, note: "пароль Керамомаркет" },
+      { id: 11, name: "Леокерамика", phone: "", lat: 50.451594, lng: 30.402597, note: "" },
+      { id: 12, name: "ГазБуд", phone: "", lat: 50.452747, lng: 30.401904, note: "" },
+      { id: 13, name: "Бойлерон", phone: "", lat: 50.491569, lng: 30.483483, note: "" },
+      { id: 14, name: "MCH", phone: "", lat: 50.407582, lng: 30.535269, note: "пароль Аквалита/MCH" },
+      { id: 15, name: "Серго (Склад 4)", phone: "", lat: 50.425028, lng: 30.336055, note: "на охороні сказати що на Серго" },
+      { id: 16, name: "Аквародос", phone: "", lat: 50.550661, lng: 30.617378, note: "" },
+      { id: 17, name: "Бульбашка", phone: "", lat: 50.404126, lng: 30.541307, note: "" },
+      { id: 18, name: "Тека", phone: "", lat: 50.460288, lng: 30.645396, note: "" },
+      { id: 19, name: "Wizard", phone: "", lat: 50.481939, lng: 30.485012, note: "" },
+      { id: 20, name: "Керамис/гермес", phone: "", lat: 50.444751, lng: 30.401003, note: "" },
+      { id: 21, name: "Венс (Гагарина/Каденюка)", phone: "", lat: 50.447419, lng: 30.62765, note: "" },
+      { id: 22, name: "Венс (Братиславська)", phone: "", lat: 50.476398, lng: 30.61763, note: "" },
+      { id: 23, name: "GM", phone: "", lat: 50.390507, lng: 30.342089, note: "" },
+      { id: 24, name: "Антей", phone: "", lat: 50.349048, lng: 30.547882, note: "Зайти до охорони взяти пропуск" },
+      { id: 25, name: "Новий світ", phone: "", lat: 50.487539, lng: 30.446682, note: "" },
+      { id: 26, name: "Будмагазин", phone: "", lat: 50.436934, lng: 30.350685, note: "Вхід в ЖК через калітку" },
+      { id: 27, name: "Кондеи (на Перемоги)", phone: "", lat: 50.443194, lng: 30.363884, note: "" },
+      { id: 28, name: "Білий кіт", phone: "", lat: 50.434334, lng: 30.394633, note: "" },
+      { id: 29, name: "Витра", phone: "", lat: 50.5265, lng: 30.813139, note: "" },
+      { id: 30, name: "БульБуль", phone: "", lat: 50.448299, lng: 30.409212, note: "" }
     ];
 
     const STORAGE_KEY = 'delivery_warehouses_v2';
@@ -362,6 +369,11 @@
 
     warehouseMarkers.addTo(map);
 
+    function formatTelHref(phone) {
+      if (!phone) return '';
+      return 'tel:' + phone.replace(/[^\d+]/g, '');
+    }
+
     function switchTab(tab) {
       document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
       document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
@@ -374,11 +386,39 @@
       }
     }
 
-    function toggleAddForm() {
+    function toggleAddForm(forceOpen = null) {
       const body = document.getElementById('add-form-body');
       const arrow = document.getElementById('form-arrow');
-      body.classList.toggle('open');
-      arrow.textContent = body.classList.contains('open') ? '▲' : '▼';
+      const shouldOpen = forceOpen !== null ? forceOpen : !body.classList.contains('open');
+      body.classList.toggle('open', shouldOpen);
+      arrow.textContent = shouldOpen ? '▲' : '▼';
+    }
+
+    function resetForm() {
+      document.getElementById('wh-edit-id').value = '';
+      document.getElementById('wh-name').value = '';
+      document.getElementById('wh-phone').value = '';
+      document.getElementById('wh-coords').value = '';
+      document.getElementById('wh-note').value = '';
+      document.getElementById('form-title').textContent = '➕ Добавить новый склад';
+      document.getElementById('save-wh-btn').textContent = 'Сохранить склад';
+      document.getElementById('cancel-edit-btn').style.display = 'none';
+      toggleAddForm(false);
+    }
+
+    function editWarehouse(id) {
+      const w = warehouses.find(item => item.id === id);
+      if (!w) return;
+      document.getElementById('wh-edit-id').value = w.id;
+      document.getElementById('wh-name').value = w.name || '';
+      document.getElementById('wh-phone').value = w.phone || '';
+      document.getElementById('wh-coords').value = `${w.lat}, ${w.lng}`;
+      document.getElementById('wh-note').value = w.note || '';
+      document.getElementById('form-title').textContent = `✏️ Редактировать: ${w.name}`;
+      document.getElementById('save-wh-btn').textContent = 'Сохранить изменения';
+      document.getElementById('cancel-edit-btn').style.display = 'inline-flex';
+      toggleAddForm(true);
+      document.getElementById('warehouses-scroll').scrollTo({ top: 0, behavior: 'smooth' });
     }
 
     function startPickMode() {
@@ -391,7 +431,7 @@
       isPickMode = false;
       document.getElementById('pick-banner').classList.remove('active');
       switchTab('warehouses');
-      document.getElementById('add-form-body').classList.add('open');
+      toggleAddForm(true);
     }
 
     map.on('click', function(e) {
@@ -404,13 +444,14 @@
     });
 
     function saveWarehouse() {
+      const editId = document.getElementById('wh-edit-id').value;
       const name = document.getElementById('wh-name').value.trim();
-      const address = document.getElementById('wh-address').value.trim();
+      const phone = document.getElementById('wh-phone').value.trim();
       const coordsRaw = document.getElementById('wh-coords').value.trim();
       const note = document.getElementById('wh-note').value.trim();
 
       if (!name || !coordsRaw) {
-        tg.showAlert ? tg.showAlert('Укажи название склада и выбери точку на карте!') : alert('Укажи название и координаты!');
+        tg.showAlert ? tg.showAlert('Укажи название склада и координаты!') : alert('Укажи название и координаты!');
         return;
       }
 
@@ -420,28 +461,30 @@
         return;
       }
 
-      warehouses.unshift({
-        id: Date.now(),
-        name,
-        address,
-        lat: parts[0],
-        lng: parts[1],
-        note
-      });
+      if (editId) {
+        const idx = warehouses.findIndex(w => String(w.id) === String(editId));
+        if (idx !== -1) {
+          warehouses[idx] = { ...warehouses[idx], name, phone, lat: parts[0], lng: parts[1], note };
+        }
+      } else {
+        warehouses.unshift({
+          id: Date.now(),
+          name,
+          phone,
+          lat: parts[0],
+          lng: parts[1],
+          note
+        });
+      }
 
       localStorage.setItem(STORAGE_KEY, JSON.stringify(warehouses));
-      
-      document.getElementById('wh-name').value = '';
-      document.getElementById('wh-address').value = '';
-      document.getElementById('wh-coords').value = '';
-      document.getElementById('wh-note').value = '';
-      toggleAddForm();
-
+      resetForm();
       if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
       renderWarehouses();
     }
 
     function deleteWarehouse(id) {
+      if (!confirm('Удалить этот склад из списка?')) return;
       warehouses = warehouses.filter(w => w.id !== id);
       localStorage.setItem(STORAGE_KEY, JSON.stringify(warehouses));
       renderWarehouses();
@@ -466,12 +509,13 @@
       const listEl = document.getElementById('warehouses-list');
       warehouseMarkers.clearLayers();
 
-      // Отрисовка всех маркеров на карте
       warehouses.forEach(w => {
+        const telHref = formatTelHref(w.phone);
         const popupHtml = `
           <b>🏭 ${w.name}</b><br>
           ${w.note ? `<span style="color:#d97706;">🔑 ${w.note}</span><br>` : ''}
-          <a href="https://www.google.com/maps/dir/?api=1&destination=${w.lat},${w.lng}" target="_blank" style="display:inline-block;margin-top:6px;color:#2563eb;font-weight:600;">🧭 Поехать (Google Maps)</a>
+          ${w.phone ? `<a href="${telHref}" style="display:inline-block;margin-top:6px;margin-right:8px;color:#059669;font-weight:600;">📞 ${w.phone}</a>` : ''}
+          <a href="https://www.google.com/maps/dir/?api=1&destination=${w.lat},${w.lng}" target="_blank" style="display:inline-block;margin-top:6px;color:#2563eb;font-weight:600;">🧭 Поехать</a>
         `;
         const marker = L.circleMarker([w.lat, w.lng], {
           radius: 8,
@@ -485,7 +529,7 @@
 
       const filtered = warehouses.filter(w =>
         w.name.toLowerCase().includes(query) ||
-        (w.address && w.address.toLowerCase().includes(query)) ||
+        (w.phone && w.phone.toLowerCase().includes(query)) ||
         (w.note && w.note.toLowerCase().includes(query))
       );
 
@@ -494,22 +538,26 @@
         return;
       }
 
-      listEl.innerHTML = filtered.map(w => `
-        <div class="wh-item">
-          <div class="wh-header">
-            <div class="wh-name">🏭 ${w.name}</div>
+      listEl.innerHTML = filtered.map(w => {
+        const telHref = formatTelHref(w.phone);
+        return `
+          <div class="wh-item">
+            <div class="wh-header">
+              <div class="wh-name">🏭 ${w.name}</div>
+            </div>
+            ${w.note ? `<div class="wh-note-badge">🔑 ${w.note}</div>` : ''}
+            ${w.phone ? `<div class="wh-phone-line">📞 ${w.phone}</div>` : ''}
+            <div class="wh-meta">🌐 ${w.lat}, ${w.lng}</div>
+            <div class="wh-actions">
+              ${w.phone ? `<a class="wh-btn wh-btn-call" href="${telHref}">📞 Позвонить</a>` : ''}
+              <button class="wh-btn wh-btn-map" onclick="focusWarehouse(${w.lat}, ${w.lng})">📍 Карта</button>
+              <a class="wh-btn wh-btn-nav" href="https://www.google.com/maps/dir/?api=1&destination=${w.lat},${w.lng}" target="_blank">🧭 Ехать</a>
+              <button class="wh-btn wh-btn-edit" onclick="editWarehouse(${w.id})">✏️ Изм.</button>
+              <button class="wh-btn wh-btn-del" onclick="deleteWarehouse(${w.id})">🗑️</button>
+            </div>
           </div>
-          ${w.note ? `<div class="wh-note-badge">🔑 ${w.note}</div>` : ''}
-          <div class="wh-meta">
-            🌐 ${w.lat}, ${w.lng}
-          </div>
-          <div class="wh-actions">
-            <button class="wh-btn wh-btn-map" onclick="focusWarehouse(${w.lat}, ${w.lng})">📍 На карте</button>
-            <a class="wh-btn wh-btn-nav" href="https://www.google.com/maps/dir/?api=1&destination=${w.lat},${w.lng}" target="_blank">🧭 Навигатор</a>
-            <button class="wh-btn wh-btn-del" onclick="deleteWarehouse(${w.id})">Удалить</button>
-          </div>
-        </div>
-      `).join('');
+        `;
+      }).join('');
     }
 
     function exportWarehouses() {
