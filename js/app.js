@@ -13,12 +13,15 @@ let warehouses = [];
 let orders = [];
 let driverLocations = [];
 let selectedWhForOrder = new Set();
+let currentTaskMode = 'delivery'; // 'delivery' | 'pickup'
 let builtRouteSteps = [];
 let activeRouteStart = null;
 let activeRouteStats = "";
 let activeRouteDate = null;
 let pickTarget = null;
 let nearbyRadiusKm = 10;
+
+const PICKUP_MARKER = '__WAREHOUSE_PICKUP__';
 
 // Трекинг геопозиции водителя
 let isGpsTracking = false;
@@ -47,6 +50,10 @@ const todayStr = new Date().toISOString().split('T')[0];
 
 function canManageWarehouses() {
   return currentUser && currentUser.role === 'admin';
+}
+
+function isPickupOnlyTask(orderObj) {
+  return orderObj && (orderObj.address === PICKUP_MARKER || (orderObj.address && orderObj.address.startsWith('📦 Забор со склада')));
 }
 
 async function sbRest(path, options = {}) {
@@ -309,12 +316,12 @@ function getNextTargetForDriver(driverLat, driverLng) {
     return { lat: nextStep.lat, lng: nextStep.lng, title: nextStep.title };
   }
 
-  const activeOrders = orders.filter(o => o.status !== 'delivered');
-  if (activeOrders.length === 0) return null;
+  const activeDeliveries = orders.filter(o => o.status !== 'delivered' && !isPickupOnlyTask(o));
+  if (activeDeliveries.length === 0) return null;
 
   let nearest = null;
   let minDist = Infinity;
-  activeOrders.forEach(o => {
+  activeDeliveries.forEach(o => {
     const d = haversineDist(driverLat, driverLng, o.lat, o.lng);
     if (d < minDist) {
       minDist = d;
@@ -471,6 +478,7 @@ window.setDriverSearchRadius = function(driverId, radiusKm) {
 };
 
 window.createOrderFromEnRouteWarehouse = function(warehouseId) {
+  window.setTaskMode('delivery');
   selectedWhForOrder.clear();
   selectedWhForOrder.add(Number(warehouseId));
   sharedInfoWindow.close();
@@ -861,33 +869,67 @@ window.deleteWarehouse = async function(id) {
   }
 };
 
-// --- 8. РАБОТА С ЗАКАЗАМИ В SUPABASE ---
+// --- 8. ПЕРЕКЛЮЧЕНИЕ РЕЖИМА ЗАДАЧИ И РАБОТА С ЗАКАЗАМИ В SUPABASE ---
+window.setTaskMode = function(mode) {
+  currentTaskMode = mode === 'pickup' ? 'pickup' : 'delivery';
+  const delBtn = document.getElementById('mode-delivery-btn');
+  const pickBtn = document.getElementById('mode-pickup-btn');
+  const addrGroup = document.getElementById('client-address-group');
+  const noteLabel = document.getElementById('ord-note-label');
+  const noteInput = document.getElementById('ord-note');
+  const whLabel = document.getElementById('ord-wh-label');
+  const submitBtn = document.getElementById('add-order-submit-btn');
+
+  if (currentTaskMode === 'pickup') {
+    delBtn.className = 'btn btn-outline';
+    pickBtn.className = 'btn btn-primary';
+    addrGroup.style.display = 'none';
+    noteLabel.textContent = 'Примечание (на какой заказ / накладная № / куда везти)';
+    noteInput.placeholder = 'Например: На завтра для Ирпеня, накл. №541';
+    whLabel.textContent = 'Выберите склады поставщиков для забора:';
+    submitBtn.textContent = 'Добавить забор со склада в маршрут';
+  } else {
+    delBtn.className = 'btn btn-primary';
+    pickBtn.className = 'btn btn-outline';
+    addrGroup.style.display = 'block';
+    noteLabel.textContent = 'Комментарий / № заказа / телефон клиента';
+    noteInput.placeholder = 'Заказ №4521, 067..., этаж, код домофона';
+    whLabel.textContent = 'С каких складов нужно собрать товар?';
+    submitBtn.textContent = 'Добавить заказ в базу';
+  }
+};
+
 async function loadOrders() {
   const data = await sbRest(`orders?delivery_date=eq.${todayStr}&select=*&order=created_at.asc`);
   orders = data || [];
-  document.getElementById('orders-count').textContent = `Заказов: ${orders.length}`;
+  document.getElementById('orders-count').textContent = `Задач: ${orders.length}`;
   document.getElementById('ord-list-count').textContent = orders.length;
   document.getElementById('clear-orders-btn').style.display = orders.length > 0 ? 'inline-flex' : 'none';
   document.getElementById('build-route-block').style.display = orders.length > 0 ? 'block' : 'none';
 
   const listEl = document.getElementById('orders-list');
   if (orders.length === 0) {
-    listEl.innerHTML = '<div style="text-align:center; color:#888; font-size:13px; padding:16px;">Заказов на сегодня пока нет. Добавь первый выше.</div>';
+    listEl.innerHTML = '<div style="text-align:center; color:#888; font-size:13px; padding:16px;">Задач на сегодня пока нет. Добавь заказ или забор со склада выше.</div>';
     return;
   }
 
   listEl.innerHTML = orders.map((o, idx) => {
-    const whTags = (o.warehouse_ids || []).map(whId => {
-      const wh = warehouses.find(w => Number(w.id) === Number(whId));
-      return wh ? `<span class="order-wh-tag">🏭 ${wh.name}</span>` : '';
-    }).join('');
+    const whObjects = (o.warehouse_ids || [])
+      .map(whId => warehouses.find(w => Number(w.id) === Number(whId)))
+      .filter(Boolean);
 
+    const whTags = whObjects.map(wh => `<span class="order-wh-tag">🏭 ${wh.name}</span>`).join('');
+    const isPickup = isPickupOnlyTask(o);
     const isDelivered = o.status === 'delivered';
+
+    const titleText = isPickup
+      ? `📦 Забор со склада (на завтра)${whObjects.length === 1 ? `: ${whObjects[0].name}` : ''}`
+      : o.address;
 
     return `
       <div class="order-item ${isDelivered ? 'delivered' : ''}">
         <div class="order-top">
-          <div class="order-title">${idx + 1}. ${o.address}</div>
+          <div class="order-title">${idx + 1}. ${titleText}</div>
           <div style="display:flex; gap:4px;">
             <button type="button" class="wh-btn ${isDelivered ? 'wh-btn-edit' : 'wh-btn-map'}" style="padding:4px 8px;" onclick="window.toggleOrderDelivered(${o.id}, '${o.status}')">${isDelivered ? '↩️' : '✅'}</button>
             <button type="button" class="wh-btn wh-btn-del" style="padding:4px 8px;" onclick="window.deleteOrder(${o.id})">✕</button>
@@ -903,8 +945,44 @@ async function loadOrders() {
 }
 
 window.addOrder = async function() {
-  const address = document.getElementById('ord-address').value.trim();
   const note = document.getElementById('ord-note').value.trim();
+
+  // РЕЖИМ 1: Только забор со склада (на другой день / в офис)
+  if (currentTaskMode === 'pickup') {
+    if (selectedWhForOrder.size === 0) {
+      alert('Выбери хотя бы один склад из списка выше!');
+      return;
+    }
+
+    const firstWhId = Array.from(selectedWhForOrder)[0];
+    const firstWh = warehouses.find(w => Number(w.id) === Number(firstWhId));
+
+    await sbRest('orders', {
+      method: 'POST',
+      body: JSON.stringify([{
+        delivery_date: todayStr,
+        address: PICKUP_MARKER,
+        lat: firstWh ? firstWh.lat : CONFIG.DEFAULT_START.lat,
+        lng: firstWh ? firstWh.lng : CONFIG.DEFAULT_START.lng,
+        note: note || 'Забор товара на другой день',
+        warehouse_ids: Array.from(selectedWhForOrder),
+        status: 'new',
+        created_by: currentUser?.telegram_id || null
+      }])
+    });
+
+    document.getElementById('ord-note').value = '';
+    document.getElementById('ord-wh-filter').value = '';
+    selectedWhForOrder.clear();
+
+    if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+    window.renderOrderWarehouseChips();
+    await loadOrders();
+    return;
+  }
+
+  // РЕЖИМ 2: Стандартная доставка клиенту
+  const address = document.getElementById('ord-address').value.trim();
   let lat = parseFloat(document.getElementById('ord-lat').value);
   let lng = parseFloat(document.getElementById('ord-lng').value);
 
@@ -968,7 +1046,7 @@ window.deleteOrder = async function(id) {
 };
 
 window.clearAllOrders = async function() {
-  if (!confirm('Удалить все заказы за сегодня и очистить маршрут?')) return;
+  if (!confirm('Удалить все задачи за сегодня и очистить маршрут?')) return;
   await sbRest(`orders?delivery_date=eq.${todayStr}`, { method: 'DELETE' });
   builtRouteSteps = [];
   activeRouteStart = null;
@@ -1308,9 +1386,9 @@ function getSelectedEndPoint() {
 }
 
 window.buildOptimalRoute = async function() {
-  const activeOrders = orders.filter(o => o.status !== 'delivered');
-  if (activeOrders.length === 0) {
-    alert('Нет активных (недоставленных) заказов на сегодня.');
+  const activeTasks = orders.filter(o => o.status !== 'delivered');
+  if (activeTasks.length === 0) {
+    alert('Нет активных задач на сегодня.');
     return;
   }
   const btn = document.getElementById('build-btn');
@@ -1321,15 +1399,32 @@ window.buildOptimalRoute = async function() {
     const startPos = await getStartCoordinates();
     const endPoint = getSelectedEndPoint();
 
+    // Собираем все уникальные склады как из доставок, так и из заборов "на завтра"
     const requiredWarehouseIds = new Set();
-    activeOrders.forEach(o => (o.warehouse_ids || []).forEach(id => requiredWarehouseIds.add(Number(id))));
+    activeTasks.forEach(o => (o.warehouse_ids || []).forEach(id => requiredWarehouseIds.add(Number(id))));
 
     const pendingWarehouses = Array.from(requiredWarehouseIds)
       .map(id => warehouses.find(w => Number(w.id) === id))
       .filter(Boolean);
 
     const visitedWhIds = new Set();
-    const pendingOrders = activeOrders.map((o, i) => ({ ...o, orderNum: i + 1 }));
+
+    // В очередь клиентов попадают ТОЛЬКО задачи с реальной доставкой клиенту (не pickup-only)
+    const pendingOrders = activeTasks
+      .map((o, i) => ({ ...o, orderNum: i + 1 }))
+      .filter(o => !isPickupOnlyTask(o));
+
+    // Отслеживаем ID pickup-задач по каждому складу, чтобы при нажатии "Выполнено" закрывать и саму задачу
+    const pickupTasksByWh = new Map();
+    activeTasks.forEach(o => {
+      if (isPickupOnlyTask(o)) {
+        (o.warehouse_ids || []).forEach(whId => {
+          const numWh = Number(whId);
+          if (!pickupTasksByWh.has(numWh)) pickupTasksByWh.set(numWh, []);
+          pickupTasksByWh.get(numWh).push(o);
+        });
+      }
+    });
 
     let curLat = startPos.lat;
     let curLng = startPos.lng;
@@ -1368,17 +1463,34 @@ window.buildOptimalRoute = async function() {
 
       if (bestCandidate.type === 'warehouse') {
         const wh = bestCandidate.item;
-        visitedWhIds.add(Number(wh.id));
+        const whNumId = Number(wh.id);
+        visitedWhIds.add(whNumId);
         pendingWarehouses.splice(bestCandidate.idx, 1);
 
-        const ordersForThisWh = activeOrders
-          .map((o, i) => ({ num: i + 1, address: o.address, hasWh: (o.warehouse_ids || []).map(Number).includes(Number(wh.id)) }))
-          .filter(x => x.hasWh);
+        const deliveryLabels = activeTasks
+          .map((o, i) => ({
+            num: i + 1,
+            address: o.address,
+            isPickup: isPickupOnlyTask(o),
+            note: o.note,
+            hasWh: (o.warehouse_ids || []).map(Number).includes(whNumId)
+          }))
+          .filter(x => x.hasWh)
+          .map(x => x.isPickup
+            ? `📦 №${x.num} На завтра (${x.note || 'в машину'})`
+            : `№${x.num} (${x.address.split(',')[0]})`
+          );
+
+        const linkedPickupTasks = pickupTasksByWh.get(whNumId) || [];
+        const singlePickupOrderId = (linkedPickupTasks.length === 1 && deliveryLabels.length === 1)
+          ? linkedPickupTasks[0].id
+          : null;
 
         steps.push({
           type: 'warehouse',
+          orderId: singlePickupOrderId,
           title: `Забрать товар: ${wh.name}`,
-          subtitle: `Для заказов: ${ordersForThisWh.map(x => `№${x.num} (${x.address.split(',')[0]})`).join(', ')}`,
+          subtitle: `Назначение: ${deliveryLabels.join(', ')}`,
           note: wh.note,
           phone: wh.phone,
           lat: wh.lat,
@@ -1536,7 +1648,7 @@ window.toggleStepDone = async function(idx) {
   const st = builtRouteSteps[idx];
   if (!st) return;
   st.done = !st.done;
-  if (st.type === 'client' && st.orderId) {
+  if (st.orderId) {
     await sbRest(`orders?id=eq.${st.orderId}`, {
       method: 'PATCH',
       body: JSON.stringify({ status: st.done ? 'delivered' : 'new' })
