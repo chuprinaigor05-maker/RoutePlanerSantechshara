@@ -121,17 +121,20 @@ function applyRoleUI() {
   const roleNames = { admin: '👑 Админ', driver: '🚚 Водитель', manager: '💼 Менеджер' };
   document.getElementById('db-status-badge').textContent = roleNames[currentUser.role] || currentUser.role;
 
+  // Вкладку "Админ" показываем только администратору
   const adminTab = document.getElementById('tab-admin');
   if (adminTab) {
     adminTab.style.display = currentUser.role === 'admin' ? 'flex' : 'none';
   }
 
+  // Панель трансляции GPS показываем только водителю и админу (менеджеру она не нужна)
   const gpsBar = document.getElementById('gps-broadcast-bar');
   if (gpsBar) {
     const canBroadcast = currentUser.role === 'driver' || currentUser.role === 'admin';
     gpsBar.style.display = canBroadcast ? 'flex' : 'none';
   }
 
+  // Блок добавления нового склада скрываем для всех, кроме админа
   const whFormToggle = document.getElementById('form-title');
   if (whFormToggle) {
     const whFormCard = whFormToggle.closest('.card');
@@ -231,7 +234,7 @@ if (window.google && window.google.maps) {
   }, 300);
 }
 
-// --- 4. СИНХРОНИЗАЦИЯ МАРШРУТА С ОБЛАКОМ (ЧТОБЫ МЕНЕДЖЕР ВИДЕЛ ВСЕ ТОЧКИ) ---
+// --- 4. СИНХРОНИЗАЦИЯ МАРШРУТА С ОБЛАКОМ ---
 async function syncRouteToCloud() {
   if (!currentUser) return;
   const routePayload = builtRouteSteps.length > 0
@@ -268,12 +271,11 @@ async function syncRouteToCloud() {
       });
     }
   } catch (err) {
-    console.warn('Не удалось синхронизировать маршрут (проверь колонку route_data):', err);
+    console.warn('Ошибка синхронизации маршрута:', err);
   }
 }
 
 function hydrateSharedRouteFromDrivers() {
-  // Находим запись с актуальным маршрутом на сегодня
   const driverWithRoute = driverLocations.find(
     d => d.route_data && d.route_data.date === todayStr && Array.isArray(d.route_data.steps) && d.route_data.steps.length > 0
   );
@@ -294,7 +296,6 @@ function hydrateSharedRouteFromDrivers() {
     renderRouteStepsList();
     drawRouteOnMapAndList(activeRouteStart, builtRouteSteps, false);
   } else if (activeRouteDate === todayStr) {
-    // Маршрут был очищен
     builtRouteSteps = [];
     activeRouteStart = null;
     activeRouteStats = '';
@@ -947,7 +948,7 @@ window.addOrder = async function() {
   document.getElementById('ord-lng').value = '';
   document.getElementById('ord-wh-filter').value = '';
   document.getElementById('geo-suggestions').classList.remove('open');
-  document.getElementById('ord-coords-status').textContent = 'Укажи адрес и нажми «Найти» или отметь точкой 📍 на карте';
+  document.getElementById('ord-coords-status').textContent = 'Введи минимум 3 буквы улицы или нажми 📍 на карте';
   selectedWhForOrder.clear();
 
   if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
@@ -1059,13 +1060,12 @@ function renderAdminLiveMonitor() {
   }).join('');
 }
 
-// --- 10. ГЕОКОДИРОВАНИЕ И ПОСТРОЕНИЕ МАРШРУТА С КОНЕЧНОЙ ТОЧКОЙ ---
-// Живой автокомплит при вводе адреса (приоритет Киев -> Киевская область)
+// --- 10. ЖИВОЙ АВТОКОМПЛИТ АДРЕСОВ И ПОСТРОЕНИЕ МАРШРУТА ---
 window.handleAddressAutocomplete = function(rawVal) {
   const sugBox = document.getElementById('geo-suggestions');
   const statusEl = document.getElementById('ord-coords-status');
 
-  // Сбрасываем старые координаты при редактировании текста
+  // При редактировании текста сбрасываем старые координаты, чтобы при сохранении подтянулся точный дом
   document.getElementById('ord-lat').value = '';
   document.getElementById('ord-lng').value = '';
 
@@ -1079,7 +1079,6 @@ window.handleAddressAutocomplete = function(rawVal) {
     return;
   }
 
-  // Если вставлены готовые координаты
   const coordMatch = query.match(/(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/);
   if (coordMatch) {
     window.selectGeoCandidate(parseFloat(coordMatch[1]), parseFloat(coordMatch[2]), query);
@@ -1094,7 +1093,7 @@ window.handleAddressAutocomplete = function(rawVal) {
     autocompleteService.getPlacePredictions({
       input: query,
       componentRestrictions: { country: 'ua' },
-      locationBias: { center: kyivCenter, radius: 45000 }, // Приоритет 45 км от центра Киева
+      locationBias: { center: kyivCenter, radius: 45000 },
       language: 'uk'
     }, (predictions, status) => {
       if (status !== google.maps.places.PlacesServiceStatus.OK || !predictions || predictions.length === 0) {
@@ -1102,7 +1101,6 @@ window.handleAddressAutocomplete = function(rawVal) {
         return;
       }
 
-      // Сортируем: сначала результаты в самом Киеве, затем Киевская область, затем остальные
       const sorted = [...predictions].sort((a, b) => {
         const textA = a.description.toLowerCase();
         const textB = b.description.toLowerCase();
@@ -1154,6 +1152,7 @@ window.selectPlacePrediction = function(placeId, fallbackLabel) {
     window.geocodeClientAddress(true);
   }
 };
+
 window.selectGeoCandidate = function(lat, lng, fullLabel) {
   document.getElementById('ord-lat').value = lat.toFixed(6);
   document.getElementById('ord-lng').value = lng.toFixed(6);
@@ -1203,7 +1202,7 @@ window.geocodeClientAddress = function(autoSelectFirst = false) {
       address: query,
       bounds: kyivBounds,
       componentRestrictions: { country: 'UA' },
-      language: 'ru'
+      language: 'uk'
     }, function(results, status) {
       btn.disabled = false;
       btn.textContent = '🔍 Найти';
@@ -1334,9 +1333,6 @@ window.buildOptimalRoute = async function() {
 
       let bestCandidate = null;
       let bestScore = Infinity;
-
-      // Если задан финиш (Дом или Офис), легкий вес отталкивания заставляет закрывать дальние от финиша точки раньше,
-      // а ближайшие к дому/офису оставлять на конец маршрута
       const finishBias = endPoint ? 0.28 : 0;
 
       pendingWarehouses.forEach((wh, idx) => {
@@ -1403,7 +1399,6 @@ window.buildOptimalRoute = async function() {
       }
     }
 
-    // Добавляем выбранную конечную остановку (Дом или Офис) в конец маршрута
     if (endPoint) {
       steps.push({
         type: 'finish',
