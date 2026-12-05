@@ -3,17 +3,17 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Маршрутизатор доставок v2.3.0</title>
+  <title>Маршрутизатор доставок v2.4.0</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <link rel="stylesheet" href="./css/style.css">
 </head>
 <body>
 
   <div class="header">
-    <h1>🚚 Маршрутизатор v2.3</h1>
+    <h1>🚚 Маршрутизатор v2.4</h1>
     <div class="header-badges">
       <span class="badge badge-amber" id="db-status-badge">Загрузка...</span>
-      <span class="badge badge-blue" id="orders-count">Заказов: 0</span>
+      <span class="badge badge-blue" id="orders-count">Задач: 0</span>
     </div>
   </div>
 
@@ -30,11 +30,17 @@
         <button type="button" class="wh-btn wh-btn-map" id="gps-toggle-btn" onclick="window.toggleGpsBroadcast()">📡 Включить эфир</button>
       </div>
 
-      <!-- Форма добавления заказа в облачную БД -->
+      <!-- Форма добавления заказа или забора со склада -->
       <div class="card">
-        <div style="font-size:15px; font-weight:700; margin-bottom:10px;">➕ Добавить заказ на сегодня</div>
+        <div style="font-size:15px; font-weight:700; margin-bottom:10px;">➕ Добавить в план на сегодня</div>
+
+        <!-- Переключатель типа задачи -->
+        <div style="display:flex; gap:6px; margin-bottom:12px;">
+          <button type="button" id="mode-delivery-btn" class="btn btn-primary" style="padding:8px; font-size:12px;" onclick="window.setTaskMode('delivery')">🏠 Доставка клиенту</button>
+          <button type="button" id="mode-pickup-btn" class="btn btn-outline" style="padding:8px; font-size:12px;" onclick="window.setTaskMode('pickup')">🏭 Забор со склада (на завтра)</button>
+        </div>
         
-        <div class="input-group">
+        <div class="input-group" id="client-address-group">
           <label>Адрес клиента (Киев или область)</label>
           <div class="coords-row">
             <input type="text" id="ord-address" autocomplete="off" placeholder="Начни вводить улицу: Старо..., Воло..." oninput="window.handleAddressAutocomplete(this.value)" onkeydown="if(event.key==='Enter') window.geocodeClientAddress()">
@@ -48,21 +54,21 @@
         </div>
 
         <div class="input-group">
-          <label>Комментарий / № заказа / телефон клиента</label>
+          <label id="ord-note-label">Комментарий / № заказа / телефон клиента</label>
           <input type="text" id="ord-note" placeholder="Заказ №4521, 067..., этаж, код домофона">
         </div>
 
         <div class="input-group">
-          <label>С каких складов нужно собрать товар?</label>
+          <label id="ord-wh-label">С каких складов нужно собрать товар?</label>
           <input type="text" id="ord-wh-filter" placeholder="Быстрый фильтр складов..." style="margin-bottom:6px; padding:7px 10px; font-size:13px;" oninput="window.renderOrderWarehouseChips()">
           <div class="wh-selector-grid" id="ord-wh-chips"></div>
         </div>
 
-        <button type="button" class="btn btn-primary" onclick="window.addOrder()">Добавить заказ в базу</button>
+        <button type="button" class="btn btn-primary" id="add-order-submit-btn" onclick="window.addOrder()">Добавить заказ в базу</button>
       </div>
 
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-        <span class="section-title" style="margin:0;">📋 Заказы на сегодня (<span id="ord-list-count">0</span>)</span>
+        <span class="section-title" style="margin:0;">📋 Задачи на сегодня (<span id="ord-list-count">0</span>)</span>
         <button type="button" class="wh-btn wh-btn-del" onclick="window.clearAllOrders()" id="clear-orders-btn" style="display:none;">Очистить всё</button>
       </div>
       <div id="orders-list"></div>
@@ -76,7 +82,7 @@
           <div class="input-group" style="margin-bottom:10px;">
             <label>Конечная остановка (куда вернуться в конце смены)</label>
             <select id="end-point-select">
-              <option value="none">🏁 Закончить на последнем клиенте</option>
+              <option value="none">🏁 Закончить на последней точке</option>
               <option value="home">🏠 Дом (Оболонь • 50.5015, 30.4948)</option>
               <option value="office">🏢 Офис (50.4738, 30.5880)</option>
             </select>
