@@ -1672,6 +1672,7 @@ window.buildOptimalRoute = async function() {
 
         steps.push({
           type: 'warehouse',
+          warehouseId: whNumId,
           orderId: singlePickupOrderId,
           title: `Забрать товар: ${wh.name}`,
           subtitle: `Назначение: ${deliveryLabels.join(', ')}`,
@@ -1691,6 +1692,7 @@ window.buildOptimalRoute = async function() {
         steps.push({
           type: 'client',
           orderId: ord.id,
+          rawAddress: ord.address,
           title: `Доставка №${ord.orderNum}: ${ord.address}`,
           subtitle: ord.note || 'Отдать заказ клиенту',
           note: '',
@@ -1716,6 +1718,37 @@ window.buildOptimalRoute = async function() {
         done: false
       });
     }
+
+    // Синхронизируем номера доставок в подписях складов с реальными номерами точек на карте
+    const orderStepNumMap = new Map();
+    steps.forEach((st, idx) => {
+      if (st.type === 'client' && st.orderId) {
+        const routePointNum = idx + 1;
+        orderStepNumMap.set(Number(st.orderId), routePointNum);
+        const rawAddr = st.rawAddress || st.title.replace(/^Доставка №\d+:\s*/, '');
+        st.title = `Доставка (точка №${routePointNum}): ${rawAddr}`;
+      }
+    });
+
+    steps.forEach((st) => {
+      if (st.type === 'warehouse' && st.warehouseId) {
+        const linkedLabels = activeTasks
+          .filter(o => (o.warehouse_ids || []).map(Number).includes(Number(st.warehouseId)))
+          .map(o => {
+            if (isPickupOnlyTask(o)) {
+              return `📦 На завтра (${o.note || 'в машину'})`;
+            }
+            const realPointNum = orderStepNumMap.get(Number(o.id));
+            const shortAddr = (o.address || '').split(',')[0];
+            return realPointNum
+              ? `точка №${realPointNum} (${shortAddr})`
+              : `${shortAddr}`;
+          });
+        if (linkedLabels.length > 0) {
+          st.subtitle = `Назначение: ${linkedLabels.join(', ')}`;
+        }
+      }
+    });
 
     builtRouteSteps = steps;
     activeRouteStart = startPos;
