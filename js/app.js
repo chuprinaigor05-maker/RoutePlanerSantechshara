@@ -22,6 +22,7 @@ let activeRouteDate = null;
 let pickTarget = null;
 let nearbyRadiusKm = 10;
 let activeChatPhoneForModal = "";
+let safeGeoTimer = null;
 
 const PICKUP_MARKER = '__WAREHOUSE_PICKUP__';
 
@@ -1103,7 +1104,6 @@ async function loadOrders() {
 window.addOrder = async function() {
   const note = document.getElementById('ord-note').value.trim();
 
-  // РЕЖИМ 1: Только забор со склада (на другой день / без адреса клиента)
   if (currentTaskMode === 'pickup') {
     if (selectedWhForOrder.size === 0) {
       alert('Выбери хотя бы один склад из списка выше!');
@@ -1138,7 +1138,6 @@ window.addOrder = async function() {
     return;
   }
 
-  // РЕЖИМ 2: Стандартная доставка клиенту
   const address = document.getElementById('ord-address').value.trim();
   const rawPhone = document.getElementById('ord-phone').value.trim();
   let lat = parseFloat(document.getElementById('ord-lat').value);
@@ -1184,7 +1183,7 @@ window.addOrder = async function() {
   document.getElementById('ord-lng').value = '';
   document.getElementById('ord-wh-filter').value = '';
   document.getElementById('geo-suggestions').classList.remove('open');
-  document.getElementById('ord-coords-status').textContent = 'Укажи адрес и нажми «Найти» или отметь точкой 📍 на карте';
+  document.getElementById('ord-coords-status').textContent = 'Введи минимум 4 буквы улицы или нажми 📍 на карте';
   selectedWhForOrder.clear();
 
   if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
@@ -1296,7 +1295,76 @@ function renderAdminLiveMonitor() {
   }).join('');
 }
 
-// --- 11. ГЕОКОДИРОВАНИЕ И ПОСТРОЕНИЕ МАРШРУТА С КОНЕЧНОЙ ТОЧКОЙ И ЗАБОРАМИ ---
+// --- 11. БЕЗОПАСНЫЙ ПОИСК И ПОДСКАЗКИ АДРЕСОВ ЧЕРЕЗ GEOCODER ---
+window.handleSafeAddressInput = function(rawVal) {
+  const sugBox = document.getElementById('geo-suggestions');
+  const statusEl = document.getElementById('ord-coords-status');
+
+  // Сбрасываем старые координаты при редактировании текста
+  document.getElementById('ord-lat').value = '';
+  document.getElementById('ord-lng').value = '';
+
+  const text = (rawVal || '').trim();
+  if (safeGeoTimer) clearTimeout(safeGeoTimer);
+
+  if (text.length < 4) {
+    sugBox.classList.remove('open');
+    sugBox.innerHTML = '';
+    statusEl.textContent = 'Введи минимум 4 буквы улицы или нажми 📍 на карте';
+    return;
+  }
+
+  const coordMatch = text.match(/(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/);
+  if (coordMatch) {
+    window.selectGeoCandidate(parseFloat(coordMatch[1]), parseFloat(coordMatch[2]), text);
+    return;
+  }
+
+  // Задержка 550 мс после остановки ввода, чтобы не спамить запросами на каждую букву
+  safeGeoTimer = setTimeout(() => {
+    if (!geocoder) return;
+
+    const query = text.toLowerCase().includes('київ') || text.toLowerCase().includes('киев')
+      ? text
+      : `${text}, Київська область, Україна`;
+
+    const kyivBounds = new google.maps.LatLngBounds(
+      new google.maps.LatLng(50.10, 29.80),
+      new google.maps.LatLng(50.80, 31.20)
+    );
+
+    geocoder.geocode({
+      address: query,
+      bounds: kyivBounds,
+      componentRestrictions: { country: 'UA' },
+      language: 'uk'
+    }, (results, status) => {
+      if (status === 'OK' && results && results.length > 0) {
+        const parsed = results.slice(0, 5).map(r => {
+          const loc = r.geometry.location;
+          const shortAddr = r.formatted_address.replace(', Украина', '').replace(', Україна', '');
+          return { lat: loc.lat(), lng: loc.lng(), title: shortAddr };
+        });
+
+        // Приоритет: сначала адреса с Киевом, ниже Киевская область
+        parsed.sort((a, b) => {
+          const isKyivA = a.title.toLowerCase().includes('київ') ? 0 : 1;
+          const isKyivB = b.title.toLowerCase().includes('київ') ? 0 : 1;
+          return isKyivA - isKyivB;
+        });
+
+        sugBox.innerHTML = parsed.map(item => {
+          const safeTitle = item.title.replace(/'/g, "\\'");
+          return `<div class="geo-sug-item" onclick="window.selectGeoCandidate(${item.lat}, ${item.lng}, '${safeTitle}')"><b>${item.title}</b></div>`;
+        }).join('');
+        sugBox.classList.add('open');
+      } else {
+        sugBox.classList.remove('open');
+      }
+    });
+  }, 550);
+};
+
 window.selectGeoCandidate = function(lat, lng, fullLabel) {
   document.getElementById('ord-lat').value = lat.toFixed(6);
   document.getElementById('ord-lng').value = lng.toFixed(6);
@@ -1346,7 +1414,7 @@ window.geocodeClientAddress = function(autoSelectFirst = false) {
       address: query,
       bounds: kyivBounds,
       componentRestrictions: { country: 'UA' },
-      language: 'ru'
+      language: 'uk'
     }, function(results, status) {
       btn.disabled = false;
       btn.textContent = '🔍 Найти';
@@ -1356,6 +1424,12 @@ window.geocodeClientAddress = function(autoSelectFirst = false) {
           const loc = r.geometry.location;
           const shortAddr = r.formatted_address.replace(', Украина', '').replace(', Україна', '');
           return { lat: loc.lat(), lng: loc.lng(), title: shortAddr };
+        });
+
+        parsed.sort((a, b) => {
+          const isKyivA = a.title.toLowerCase().includes('київ') ? 0 : 1;
+          const isKyivB = b.title.toLowerCase().includes('київ') ? 0 : 1;
+          return isKyivA - isKyivB;
         });
 
         if (parsed.length === 1 || autoSelectFirst) {
@@ -1456,7 +1530,6 @@ window.buildOptimalRoute = async function() {
     const startPos = await getStartCoordinates();
     const endPoint = getSelectedEndPoint();
 
-    // Собираем все уникальные склады как из доставок, так и из заборов "на завтра"
     const requiredWarehouseIds = new Set();
     activeTasks.forEach(o => (o.warehouse_ids || []).forEach(id => requiredWarehouseIds.add(Number(id))));
 
@@ -1466,12 +1539,10 @@ window.buildOptimalRoute = async function() {
 
     const visitedWhIds = new Set();
 
-    // В очередь клиентов попадают ТОЛЬКО задачи с реальной доставкой клиенту (не pickup-only)
     const pendingOrders = activeTasks
       .map((o, i) => ({ ...o, orderNum: i + 1 }))
       .filter(o => !isPickupOnlyTask(o));
 
-    // Отслеживаем ID pickup-задач по каждому складу, чтобы при нажатии "Выполнено" закрывать и саму задачу
     const pickupTasksByWh = new Map();
     activeTasks.forEach(o => {
       if (isPickupOnlyTask(o)) {
