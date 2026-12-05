@@ -15,9 +15,9 @@ let driverLocations = [];
 let selectedWhForOrder = new Set();
 let builtRouteSteps = [];
 let pickTarget = null;
-let nearbyRadiusKm = 10; // Радиус поиска попутных складов (5 или 10 км)
+let nearbyRadiusKm = 10;
 
-// Трекинг геопозиции водителя (watchPosition + страховочный таймер + WakeLock)
+// Трекинг геопозиции водителя
 let isGpsTracking = false;
 let gpsWatchId = null;
 let gpsBackupTimerId = null;
@@ -43,7 +43,6 @@ function canManageWarehouses() {
   return currentUser && currentUser.role === 'admin';
 }
 
-// Прямой REST-хелпер для Supabase с передачей x-telegram-id для RLS
 async function sbRest(path, options = {}) {
   const url = `${CONFIG.SUPABASE_URL}/rest/v1/${path}`;
   const tgId = currentUser?.telegram_id || tg.initDataUnsafe?.user?.id || '';
@@ -108,7 +107,6 @@ async function initAuthAndData() {
       statusBadge.textContent = 'Ошибка БД';
       statusBadge.title = err.message;
     }
-    alert(`Ошибка подключения к базе Supabase:\n${err.message}`);
   }
 }
 
@@ -146,9 +144,14 @@ function setupRealtimeSubscriptions() {
   }
 }
 
-// --- 3. ИНИЦИАЛИЗАЦИЯ GOOGLE MAPS ---
-window.initGoogleMap = function() {
-  gmap = new google.maps.Map(document.getElementById('map'), {
+// --- 3. ИНИЦИАЛИЗАЦИЯ GOOGLE MAPS (ЗАЩИТА ОТ RACE CONDITION) ---
+function createGoogleMapInstance() {
+  if (gmap) return;
+  if (!window.google || !window.google.maps) return;
+  const mapEl = document.getElementById('map');
+  if (!mapEl) return;
+
+  gmap = new google.maps.Map(mapEl, {
     center: { lat: 50.4501, lng: 30.5234 },
     zoom: 11,
     disableDefaultUI: true,
@@ -192,17 +195,31 @@ window.initGoogleMap = function() {
 
   renderWarehousesOnMap();
   renderDriversOnMap();
+}
+
+window.initGoogleMap = function() {
+  createGoogleMapInstance();
 };
+
+// Если SDK Google Maps загрузился раньше app.js — инициализируем сразу
+if (window.google && window.google.maps) {
+  createGoogleMapInstance();
+} else {
+  const sdkWaiter = setInterval(() => {
+    if (window.google && window.google.maps) {
+      clearInterval(sdkWaiter);
+      createGoogleMapInstance();
+    }
+  }, 300);
+}
 
 // --- 4. ПОПУТНЫЕ СКЛАДЫ ПО ПУТИ ВОДИТЕЛЯ (ДЛЯ МЕНЕДЖЕРА) ---
 function getNextTargetForDriver(driverLat, driverLng) {
-  // 1. Если в текущей сессии построен пошаговый маршрут — берем первый невыполненный шаг
   const nextStep = builtRouteSteps.find(st => !st.done);
   if (nextStep) {
     return { lat: nextStep.lat, lng: nextStep.lng, title: nextStep.title };
   }
 
-  // 2. Иначе берем ближайший невыполненный заказ из общей базы на сегодня
   const activeOrders = orders.filter(o => o.status !== 'delivered');
   if (activeOrders.length === 0) return null;
 
@@ -234,7 +251,6 @@ function findEnRouteWarehouses(driverLat, driverLng, radiusKm = 10) {
     if (nextTarget && directDistToTarget > 0.5) {
       const distWhToTarget = haversineDist(w.lat, w.lng, nextTarget.lat, nextTarget.lng);
       detourKm = Math.max(0, distFromDriver + distWhToTarget - directDistToTarget);
-      // Считаем склад "по пути", если лишний крюк не превышает 60% от радиуса (напр. до 6 км при радиусе 10 км)
       const maxAllowedDetour = Math.max(3.5, radiusKm * 0.6);
       if (detourKm > maxAllowedDetour) {
         isOnTheWay = false;
@@ -242,16 +258,9 @@ function findEnRouteWarehouses(driverLat, driverLng, radiusKm = 10) {
     }
 
     if (!isOnTheWay) return null;
-
-    // Сортировочный балл: приоритет минимальному крюку, затем дистанции от машины
     const score = nextTarget ? (detourKm * 1.5 + distFromDriver * 0.5) : distFromDriver;
 
-    return {
-      ...w,
-      distFromDriver,
-      detourKm,
-      score
-    };
+    return { ...w, distFromDriver, detourKm, score };
   }).filter(Boolean);
 
   candidates.sort((a, b) => a.score - b.score);
@@ -269,7 +278,6 @@ function drawDriverRadiusAndHighlights(driver, radiusKm, matchedWarehouses, next
 
   const center = { lat: driver.lat, lng: driver.lng };
 
-  // Полупрозрачный круг радиуса вокруг машины
   const circle = new google.maps.Circle({
     strokeColor: '#2563eb',
     strokeOpacity: 0.45,
@@ -283,7 +291,6 @@ function drawDriverRadiusAndHighlights(driver, radiusKm, matchedWarehouses, next
   });
   gHighlightOverlays.push(circle);
 
-  // Линия к следующей точке маршрута (если есть)
   if (nextTarget) {
     const targetLine = new google.maps.Polyline({
       path: [center, { lat: nextTarget.lat, lng: nextTarget.lng }],
@@ -297,7 +304,6 @@ function drawDriverRadiusAndHighlights(driver, radiusKm, matchedWarehouses, next
     gHighlightOverlays.push(targetLine);
   }
 
-  // Подсветка подходящих складов по пути
   matchedWarehouses.forEach(w => {
     const ring = new google.maps.Marker({
       position: { lat: w.lat, lng: w.lng },
@@ -391,11 +397,8 @@ window.createOrderFromEnRouteWarehouse = function(warehouseId) {
 
 // --- 5. ЖИВАЯ ТРАНСЛЯЦИЯ ГЕОПОЗИЦИИ ВОДИТЕЛЯ ---
 window.toggleGpsBroadcast = function() {
-  if (isGpsTracking) {
-    stopGpsBroadcast();
-  } else {
-    startGpsBroadcast();
-  }
+  if (isGpsTracking) stopGpsBroadcast();
+  else startGpsBroadcast();
 };
 
 async function requestScreenWakeLock() {
@@ -428,9 +431,7 @@ async function pushCoordsToSupabase(lat, lng, speedMs) {
   try {
     await sbRest('driver_locations?on_conflict=driver_id', {
       method: 'POST',
-      headers: {
-        'Prefer': 'resolution=merge-duplicates,return=minimal'
-      },
+      headers: { 'Prefer': 'resolution=merge-duplicates,return=minimal' },
       body: JSON.stringify([{
         driver_id: currentUser.telegram_id,
         driver_name: currentUser.full_name,
@@ -448,10 +449,7 @@ async function pushCoordsToSupabase(lat, lng, speedMs) {
       statusEl.textContent = `В эфире • ${time} (${speedKmh} км/ч)`;
     }
   } catch (err) {
-    console.error('Ошибка отправки GPS:', err);
-    if (statusEl) {
-      statusEl.textContent = `Ошибка отправки GPS: ${err.message}`;
-    }
+    if (statusEl) statusEl.textContent = `Ошибка отправки GPS: ${err.message}`;
   }
 }
 
@@ -497,9 +495,7 @@ function startGpsBroadcast() {
         pushCoordsToSupabase(pos.coords.latitude, pos.coords.longitude, pos.coords.speed);
       }
     },
-    (err) => {
-      console.warn('watchPosition warning:', err);
-    },
+    () => {},
     { enableHighAccuracy: true, maximumAge: 3000, timeout: 15000 }
   );
 
@@ -1359,8 +1355,14 @@ window.switchTab = function(tab) {
   document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
   document.getElementById(`screen-${tab}`).classList.add('active');
   document.getElementById(`tab-${tab}`).classList.add('active');
-  if (tab === 'map' && gmap) {
-    setTimeout(() => google.maps.event.trigger(gmap, 'resize'), 100);
+  if (tab === 'map') {
+    createGoogleMapInstance();
+    if (gmap) {
+      setTimeout(() => {
+        google.maps.event.trigger(gmap, 'resize');
+        gmap.setCenter(gmap.getCenter() || { lat: 50.4501, lng: 30.5234 });
+      }, 120);
+    }
   }
 };
 
