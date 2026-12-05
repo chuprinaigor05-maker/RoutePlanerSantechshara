@@ -7,24 +7,6 @@ tg.expand();
 
 const supabase = createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_KEY);
 
-// Прямой REST-хелпер для Supabase (работает с любым форматом ключа: sb_publishable_ и eyJ...)
-async function sbRest(path, options = {}) {
-  const url = `${CONFIG.SUPABASE_URL}/rest/v1/${path}`;
-  const headers = {
-    'apikey': CONFIG.SUPABASE_KEY,
-    'Authorization': `Bearer ${CONFIG.SUPABASE_KEY}`,
-    'Content-Type': 'application/json',
-    ...(options.headers || {})
-  };
-  const res = await fetch(url, { ...options, headers });
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`HTTP ${res.status}: ${errText}`);
-  }
-  const text = await res.text();
-  return text ? JSON.parse(text) : null;
-}
-
 // Состояние приложения
 let currentUser = null;
 let warehouses = [];
@@ -50,6 +32,30 @@ let gDriverMarkers = [];
 let gRouteOverlays = [];
 
 const todayStr = new Date().toISOString().split('T')[0];
+
+function canManageWarehouses() {
+  return currentUser && currentUser.role === 'admin';
+}
+
+// Прямой REST-хелпер для Supabase с передачей x-telegram-id для RLS
+async function sbRest(path, options = {}) {
+  const url = `${CONFIG.SUPABASE_URL}/rest/v1/${path}`;
+  const tgId = currentUser?.telegram_id || tg.initDataUnsafe?.user?.id || '';
+  const headers = {
+    'apikey': CONFIG.SUPABASE_KEY,
+    'Authorization': `Bearer ${CONFIG.SUPABASE_KEY}`,
+    'Content-Type': 'application/json',
+    ...(tgId ? { 'x-telegram-id': String(tgId) } : {}),
+    ...(options.headers || {})
+  };
+  const res = await fetch(url, { ...options, headers });
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`HTTP ${res.status}: ${errText}`);
+  }
+  const text = await res.text();
+  return text ? JSON.parse(text) : null;
+}
 
 // --- 1. АВТОРИЗАЦИЯ И РОЛИ ПО TELEGRAM ID ---
 async function initAuthAndData() {
@@ -105,9 +111,19 @@ function applyRoleUI() {
   const roleNames = { admin: '👑 Админ', driver: '🚚 Водитель', manager: '💼 Менеджер' };
   document.getElementById('db-status-badge').textContent = roleNames[currentUser.role] || currentUser.role;
 
+  // Вкладку "Админ" показываем только администратору
   const adminTab = document.getElementById('tab-admin');
   if (adminTab) {
     adminTab.style.display = currentUser.role === 'admin' ? 'flex' : 'none';
+  }
+
+  // Блок добавления нового склада скрываем для всех, кроме админа
+  const whFormToggle = document.getElementById('form-title');
+  if (whFormToggle) {
+    const whFormCard = whFormToggle.closest('.card');
+    if (whFormCard) {
+      whFormCard.style.display = canManageWarehouses() ? 'block' : 'none';
+    }
   }
 }
 
@@ -345,19 +361,32 @@ window.renderWarehousesList = function() {
   const listEl = document.getElementById('warehouses-list');
   if (!listEl) return;
 
+  const isAdmin = canManageWarehouses();
+
   const filtered = warehouses.filter(w =>
     w.name.toLowerCase().includes(query) ||
     (w.phone && w.phone.toLowerCase().includes(query)) ||
     (w.note && w.note.toLowerCase().includes(query))
   );
 
+  const readOnlyNotice = !isAdmin
+    ? `<div style="font-size:12px; color:#6b7280; background:rgba(128,128,128,0.08); padding:8px 12px; border-radius:8px; margin-bottom:10px;">🔒 База складов в режиме просмотра (редактирование доступно только администратору)</div>`
+    : '';
+
   if (filtered.length === 0) {
-    listEl.innerHTML = '<div style="text-align:center; color:#888; font-size:13px; padding:20px;">Склады не найдены.</div>';
+    listEl.innerHTML = readOnlyNotice + '<div style="text-align:center; color:#888; font-size:13px; padding:20px;">Склады не найдены.</div>';
     return;
   }
 
-  listEl.innerHTML = filtered.map(w => {
+  listEl.innerHTML = readOnlyNotice + filtered.map(w => {
     const safePhone = (w.phone || '').replace(/'/g, "\\'");
+    const adminBtns = isAdmin
+      ? `
+        <button type="button" class="wh-btn wh-btn-edit" onclick="window.editWarehouse(${w.id})">✏️ Изм.</button>
+        <button type="button" class="wh-btn wh-btn-del" onclick="window.deleteWarehouse(${w.id})">🗑️</button>
+      `
+      : '';
+
     return `
       <div class="wh-item">
         <div class="wh-header">
@@ -374,8 +403,7 @@ window.renderWarehousesList = function() {
         <div class="wh-actions">
           <button type="button" class="wh-btn wh-btn-map" onclick="window.focusPoint(${w.lat}, ${w.lng})">📍 Карта</button>
           <button type="button" class="wh-btn wh-btn-nav" onclick="window.openExternalNav(${w.lat}, ${w.lng})">🧭 Ехать</button>
-          <button type="button" class="wh-btn wh-btn-edit" onclick="window.editWarehouse(${w.id})">✏️ Изм.</button>
-          <button type="button" class="wh-btn wh-btn-del" onclick="window.deleteWarehouse(${w.id})">🗑️</button>
+          ${adminBtns}
         </div>
       </div>
     `;
@@ -383,6 +411,11 @@ window.renderWarehousesList = function() {
 };
 
 window.saveWarehouse = async function() {
+  if (!canManageWarehouses()) {
+    alert('Недостаточно прав: изменять список складов может только администратор.');
+    return;
+  }
+
   const editId = document.getElementById('wh-edit-id').value;
   const name = document.getElementById('wh-name').value.trim();
   const phone = document.getElementById('wh-phone').value.trim();
@@ -399,24 +432,29 @@ window.saveWarehouse = async function() {
     return;
   }
 
-  if (editId) {
-    await sbRest(`warehouses?id=eq.${editId}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ name, phone, lat: parts[0], lng: parts[1], note })
-    });
-  } else {
-    await sbRest('warehouses', {
-      method: 'POST',
-      body: JSON.stringify([{ name, phone, lat: parts[0], lng: parts[1], note }])
-    });
-  }
+  try {
+    if (editId) {
+      await sbRest(`warehouses?id=eq.${editId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ name, phone, lat: parts[0], lng: parts[1], note })
+      });
+    } else {
+      await sbRest('warehouses', {
+        method: 'POST',
+        body: JSON.stringify([{ name, phone, lat: parts[0], lng: parts[1], note }])
+      });
+    }
 
-  window.resetWhForm();
-  if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
-  await loadWarehouses();
+    window.resetWhForm();
+    if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+    await loadWarehouses();
+  } catch (err) {
+    alert('Ошибка сохранения склада: ' + err.message);
+  }
 };
 
 window.editWarehouse = function(id) {
+  if (!canManageWarehouses()) return;
   const w = warehouses.find(item => Number(item.id) === Number(id));
   if (!w) return;
   document.getElementById('wh-edit-id').value = w.id;
@@ -432,9 +470,17 @@ window.editWarehouse = function(id) {
 };
 
 window.deleteWarehouse = async function(id) {
+  if (!canManageWarehouses()) {
+    alert('Недостаточно прав: удалять склады может только администратор.');
+    return;
+  }
   if (!confirm('Удалить этот склад из общей базы?')) return;
-  await sbRest(`warehouses?id=eq.${id}`, { method: 'DELETE' });
-  await loadWarehouses();
+  try {
+    await sbRest(`warehouses?id=eq.${id}`, { method: 'DELETE' });
+    await loadWarehouses();
+  } catch (err) {
+    alert('Ошибка удаления склада: ' + err.message);
+  }
 };
 
 // --- 6. РАБОТА С ЗАКАЗАМИ В SUPABASE ---
@@ -577,6 +623,7 @@ async function loadUsersList() {
 }
 
 window.addUserManually = async function() {
+  if (!canManageWarehouses()) return;
   const tgId = parseInt(document.getElementById('admin-new-tgid').value.trim(), 10);
   const name = document.getElementById('admin-new-name').value.trim();
   const role = document.getElementById('admin-new-role').value;
@@ -599,6 +646,7 @@ window.addUserManually = async function() {
 };
 
 window.changeUserRole = async function(tgId, newRole) {
+  if (!canManageWarehouses()) return;
   await sbRest(`app_users?telegram_id=eq.${tgId}`, {
     method: 'PATCH',
     body: JSON.stringify({ role: newRole })
@@ -1056,6 +1104,7 @@ window.toggleMapType = function() {
 };
 
 window.startPickMode = function(target) {
+  if (target === 'warehouse' && !canManageWarehouses()) return;
   pickTarget = target;
   document.getElementById('pick-banner-text').textContent = target === 'warehouse'
     ? '📍 Кликни на ворота склада на карте'
@@ -1079,6 +1128,7 @@ window.cancelPickMode = function() {
 };
 
 window.toggleAddForm = function(forceOpen = null) {
+  if (!canManageWarehouses()) return;
   const body = document.getElementById('add-form-body');
   const arrow = document.getElementById('form-arrow');
   const shouldOpen = forceOpen !== null ? forceOpen : !body.classList.contains('open');
@@ -1093,7 +1143,7 @@ window.resetWhForm = function() {
   document.getElementById('wh-coords').value = '';
   document.getElementById('wh-note').value = '';
   document.getElementById('form-title').textContent = '➕ Добавить новый склад';
-  document.getElementById('save-wh-btn').textContent = 'Сохранить склад';
+  document.getElementById('save-wh-btn').textContent = 'Сохранить в облако';
   document.getElementById('cancel-edit-btn').style.display = 'none';
   window.toggleAddForm(false);
 };
