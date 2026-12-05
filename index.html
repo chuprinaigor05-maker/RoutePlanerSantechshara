@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Маршрутизатор доставок v2.0.0</title>
+  <title>Маршрутизатор доставок v2.2.0</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <link rel="stylesheet" href="./css/style.css">
 </head>
 <body>
 
   <div class="header">
-    <h1>🚚 Маршрутизатор v2.0</h1>
+    <h1>🚚 Маршрутизатор v2.2</h1>
     <div class="header-badges">
       <span class="badge badge-amber" id="db-status-badge">Загрузка...</span>
       <span class="badge badge-blue" id="orders-count">Заказов: 0</span>
@@ -70,8 +70,16 @@
       <div id="build-route-block" style="display:none; margin-top:12px;">
         <div class="card" style="padding:12px;">
           <div class="input-group" style="margin-bottom:8px;">
-            <label>Точка старта (откуда выезжаешь утром)</label>
+            <label>Точка старта (откуда выезжаешь)</label>
             <select id="start-point-select"></select>
+          </div>
+          <div class="input-group" style="margin-bottom:10px;">
+            <label>Конечная остановка (куда вернуться в конце смены)</label>
+            <select id="end-point-select">
+              <option value="none">🏁 Закончить на последнем клиенте</option>
+              <option value="home">🏠 Дом (Оболонь • 50.5015, 30.4948)</option>
+              <option value="office">🏢 Офис (50.4738, 30.5880)</option>
+            </select>
           </div>
           <button type="button" class="btn btn-success" onclick="window.buildOptimalRoute()" id="build-btn">🚀 Построить оптимальный маршрут</button>
         </div>
@@ -79,7 +87,7 @@
 
       <div id="route-result-container" style="display:none; margin-top:14px;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-          <span class="section-title" style="margin:0;">🧭 Готовый маршрут (<span id="route-stats-inline"></span>)</span>
+          <span class="section-title" style="margin:0;">🧭 Активный маршрут (<span id="route-stats-inline"></span>)</span>
           <button type="button" class="wh-btn wh-btn-map" onclick="window.switchTab('map')">На карту 🗺️</button>
         </div>
         <div id="route-steps-list"></div>
@@ -89,7 +97,7 @@
     </div>
   </div>
 
-  <!-- ЭКРАН 2: GOOGLE КАРТА (СКЛАДЫ + ЖИВАЯ МАШИНА + МАРШРУТ) -->
+  <!-- ЭКРАН 2: GOOGLE КАРТА -->
   <div class="screen" id="screen-map">
     <div class="pick-banner" id="pick-banner">
       <span id="pick-banner-text">📍 Кликни на точку на карте</span>
@@ -106,7 +114,7 @@
     <div class="route-summary-bar" id="route-summary-bar">
       <div>
         <div style="font-weight:700;" id="map-route-stats">Маршрут построен</div>
-        <div style="font-size:11px; color:#6b7280;">Синие — склады, Зеленые — клиенты</div>
+        <div style="font-size:11px; color:#6b7280;">Синие — склады, Зеленые — клиенты, 🏁 — финиш</div>
       </div>
       <button type="button" class="wh-btn wh-btn-nav" onclick="window.switchTab('orders')">К списку 📋</button>
     </div>
