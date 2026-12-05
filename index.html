@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Маршрутизатор доставок v2.2.0</title>
+  <title>Маршрутизатор доставок v2.3.0</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <link rel="stylesheet" href="./css/style.css">
 </head>
 <body>
 
   <div class="header">
-    <h1>🚚 Маршрутизатор v2.2</h1>
+    <h1>🚚 Маршрутизатор v2.3</h1>
     <div class="header-badges">
       <span class="badge badge-amber" id="db-status-badge">Загрузка...</span>
       <span class="badge badge-blue" id="orders-count">Заказов: 0</span>
@@ -21,8 +21,8 @@
   <div class="screen active" id="screen-orders">
     <div class="scroll-area" id="orders-scroll">
 
-      <!-- Панель трансляции живой геопозиции менеджерам -->
-      <div class="gps-bar" id="gps-broadcast-bar">
+      <!-- Панель трансляции живой геопозиции менеджерам (скрыта у менеджеров) -->
+      <div class="gps-bar" id="gps-broadcast-bar" style="display:none;">
         <div>
           <div style="font-size:13px; font-weight:700;">📡 Геопозиция для менеджеров</div>
           <div style="font-size:11px; color:#6b7280;" id="gps-status-text">Менеджеры не видят машину</div>
@@ -42,7 +42,7 @@
             <button type="button" class="btn btn-secondary" style="width:auto; padding:10px 10px;" onclick="window.startPickMode('order')">📍</button>
           </div>
           <div class="geo-suggestions" id="geo-suggestions"></div>
-          <div id="ord-coords-status" style="font-size:11px; color:#6b7280; margin-top:4px;">Укажи адрес и нажми «Найти» или отметь точкой 📍 на карте</div>
+          <div id="ord-coords-status" style="font-size:11px; color:#6b7280; margin-top:4px;">Введи минимум 3 буквы улицы или нажми 📍 на карте</div>
           <input type="hidden" id="ord-lat" value="">
           <input type="hidden" id="ord-lng" value="">
         </div>
@@ -219,6 +219,6 @@
   </div>
 
   <script type="module" src="./js/app.js"></script>
-<script async defer src="https://maps.googleapis.com/maps/api/js?key=AIzaSyDD7_sEBPN1Lc3m6uGGIecmgvWyT-Io4fg&libraries=places&language=uk&region=UA&callback=initGoogleMap"></script>
+  <script async defer src="https://maps.googleapis.com/maps/api/js?key=AIzaSyDD7_sEBPN1Lc3m6uGGIecmgvWyT-Io4fg&libraries=places&language=uk&region=UA&callback=initGoogleMap"></script>
 </body>
 </html>
