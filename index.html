@@ -5,8 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>Маршрутизатор доставок</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     body {
@@ -27,54 +25,47 @@
       z-index: 10;
     }
     .header h1 { font-size: 15px; font-weight: 600; }
-    .header-badges { display: flex; gap: 5px; align-items: center; }
+    .header-badges { display: flex; gap: 6px; align-items: center; }
     .badge {
       font-size: 11px;
-      padding: 3px 7px;
+      padding: 3px 8px;
       border-radius: 10px;
       background: #10b98120;
       color: #059669;
       font-weight: 600;
     }
     .badge-blue { background: #2563eb20; color: #2563eb; }
-    .key-btn {
-      font-size: 11px;
-      padding: 3px 8px;
-      border-radius: 10px;
-      border: 1px solid rgba(128,128,128,0.3);
-      background: var(--tg-theme-bg-color, #fff);
-      color: var(--tg-theme-text-color, #111);
-      font-weight: 600;
-      cursor: pointer;
-    }
-    .key-btn.ok { border-color: #10b981; color: #059669; }
-
-    /* Модальное окно ввода ключа Visicom */
-    .modal-overlay {
-      display: none;
-      position: fixed;
-      inset: 0;
-      background: rgba(0,0,0,0.5);
-      z-index: 2000;
-      align-items: center;
-      justify-content: center;
-      padding: 16px;
-    }
-    .modal-overlay.open { display: flex; }
-    .modal-box {
-      background: var(--tg-theme-bg-color, #ffffff);
-      color: var(--tg-theme-text-color, #111827);
-      border-radius: 14px;
-      padding: 16px;
-      width: 100%;
-      max-width: 400px;
-      box-shadow: 0 10px 25px rgba(0,0,0,0.25);
-    }
 
     .screen { flex: 1; display: none; flex-direction: column; overflow: hidden; position: relative; }
     .screen.active { display: flex; }
 
     #map { flex: 1; width: 100%; z-index: 1; background: #e5e7eb; }
+
+    /* Плавающие кнопки на карте */
+    .map-top-controls {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      z-index: 900;
+      display: flex;
+      gap: 6px;
+    }
+    .map-pill-btn {
+      background: #ffffff;
+      color: #111827;
+      border: 1px solid rgba(0,0,0,0.15);
+      border-radius: 8px;
+      padding: 7px 11px;
+      font-size: 12px;
+      font-weight: 600;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.18);
+      cursor: pointer;
+    }
+    .map-pill-btn.active {
+      background: #2563eb;
+      color: #ffffff;
+      border-color: #2563eb;
+    }
 
     .route-summary-bar {
       display: none;
@@ -160,7 +151,6 @@
     .coords-row { display: flex; gap: 6px; align-items: center; }
     .form-actions { display: flex; gap: 8px; }
 
-    /* Выпадающий список найденных адресов Visicom */
     .geo-suggestions {
       display: none;
       margin-top: 6px;
@@ -178,7 +168,6 @@
     }
     .geo-sug-item:last-child { border-bottom: none; }
     .geo-sug-item:active { background: #2563eb18; }
-    .geo-sug-sub { font-size: 11px; color: var(--tg-theme-hint-color, #6b7280); margin-top: 2px; }
 
     .wh-selector-grid {
       display: flex;
@@ -369,23 +358,6 @@
     .tab-icon { font-size: 18px; }
     .backup-row { display: flex; gap: 8px; margin-bottom: 12px; }
     .section-title { font-size: 14px; font-weight: 700; margin: 14px 0 8px; color: var(--tg-theme-text-color, #111827); }
-
-    .custom-pin {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      width: 28px;
-      height: 28px;
-      border-radius: 50%;
-      color: #fff;
-      font-weight: 700;
-      font-size: 12px;
-      border: 2px solid #fff;
-      box-shadow: 0 2px 6px rgba(0,0,0,0.35);
-    }
-    .pin-wh { background: #2563eb; }
-    .pin-client { background: #10b981; }
-    .pin-start { background: #111827; }
   </style>
 </head>
 <body>
@@ -393,25 +365,8 @@
   <div class="header">
     <h1>🚚 Маршрутизатор</h1>
     <div class="header-badges">
-      <button type="button" class="key-btn" id="visicom-key-btn" onclick="openVisicomModal()">🔑 Visicom</button>
+      <span class="badge">Google Maps</span>
       <span class="badge badge-blue" id="orders-count">Заказов: 0</span>
-    </div>
-  </div>
-
-  <!-- МОДАЛЬНОЕ ОКНО НАСТРОЙКИ КЛЮЧА VISICOM -->
-  <div class="modal-overlay" id="visicom-modal">
-    <div class="modal-box">
-      <div style="font-size:16px; font-weight:700; margin-bottom:6px;">🔑 Ключ Visicom API</div>
-      <div style="font-size:12px; color:#6b7280; margin-bottom:10px; line-height:1.4;">
-        Вставь бесплатный ключ с <b>api.visicom.ua</b> (в настройках ключа укажи домен <code>https://chuprinaigor05-maker.github.io</code>). Он включит карту Visicom с номерами корпусов и точный поиск адресов по Киеву и области.
-      </div>
-      <div class="input-group">
-        <input type="text" id="visicom-api-input" placeholder="Вставь API-ключ Visicom...">
-      </div>
-      <div class="form-actions">
-        <button type="button" class="btn btn-primary" onclick="saveVisicomKey()">Сохранить ключ</button>
-        <button type="button" class="btn btn-outline" style="width:auto; padding:0 14px;" onclick="closeVisicomModal()">Закрыть</button>
-      </div>
     </div>
   </div>
 
@@ -429,7 +384,6 @@
             <button type="button" class="btn btn-secondary" style="width:auto; padding:10px 10px; white-space:nowrap;" onclick="geocodeClientAddress()" id="geo-btn">🔍 Найти</button>
             <button type="button" class="btn btn-secondary" style="width:auto; padding:10px 10px;" onclick="startPickMode('order')">📍</button>
           </div>
-          <!-- Список вариантов от Visicom -->
           <div class="geo-suggestions" id="geo-suggestions"></div>
           <div id="ord-coords-status" style="font-size:11px; color:#6b7280; margin-top:4px;">Укажи адрес и нажми «Найти» или отметь точкой 📍 на карте</div>
           <input type="hidden" id="ord-lat" value="">
@@ -478,13 +432,20 @@
     </div>
   </div>
 
-  <!-- ЭКРАН 2: КАРТА -->
+  <!-- ЭКРАН 2: GOOGLE КАРТА -->
   <div class="screen" id="screen-map">
     <div class="pick-banner" id="pick-banner">
       <span id="pick-banner-text">📍 Кликни на точку на карте</span>
       <button type="button" class="pick-cancel" onclick="cancelPickMode()">Отмена</button>
     </div>
+
+    <div class="map-top-controls" id="map-controls">
+      <button type="button" class="map-pill-btn" id="traffic-btn" onclick="toggleTraffic()">🚦 Пробки</button>
+      <button type="button" class="map-pill-btn" id="maptype-btn" onclick="toggleMapType()">🛰️ Спутник</button>
+    </div>
+
     <div id="map"></div>
+
     <div class="route-summary-bar" id="route-summary-bar">
       <div>
         <div style="font-weight:700;" id="map-route-stats">Маршрут построен</div>
@@ -566,13 +527,7 @@
     tg.ready();
     tg.expand();
 
-    // Можно также вписать ключ Visicom прямо сюда в кавычки, если не хочется вводить в приложении:
-    const HARDCODED_VISICOM_KEY = "";
-    const VISICOM_KEY_STORAGE = 'visicom_api_key_v1';
-
-    function getVisicomKey() {
-      return (localStorage.getItem(VISICOM_KEY_STORAGE) || HARDCODED_VISICOM_KEY || '').trim();
-    }
+    const GOOGLE_MAPS_API_KEY = "AIzaSyDD7_sEBPN1Lc3m6uGGIecmgvWyT-Io4fg";
 
     const DEFAULT_WAREHOUSES = [
       { id: 1, name: "Коломиец (Основний склад)", phone: "", lat: 50.540481, lng: 30.642837, note: "Позвонити в дзвоник" },
@@ -619,80 +574,69 @@
     let builtRouteSteps = [];
     let pickTarget = null;
 
-    let warehouseMarkers = L.layerGroup();
-    let routeLayer = L.layerGroup();
+    // Объекты Google Maps
+    let gmap = null;
+    let geocoder = null;
+    let trafficLayer = null;
+    let isTrafficOn = false;
+    let isHybrid = false;
+    let sharedInfoWindow = null;
+    let gWhMarkers = [];
+    let gRouteOverlays = [];
 
-    const map = L.map('map', { zoomControl: false }).setView([50.4501, 30.5234], 11);
+    // Инициализация Google Maps после загрузки SDK
+    window.initGoogleMap = function() {
+      gmap = new google.maps.Map(document.getElementById('map'), {
+        center: { lat: 50.4501, lng: 30.5234 },
+        zoom: 11,
+        disableDefaultUI: true,
+        zoomControl: false,
+        clickableIcons: false,
+        gestureHandling: 'greedy'
+      });
 
-    let visicomLayer = null;
-    let layersControl = null;
+      geocoder = new google.maps.Geocoder();
+      trafficLayer = new google.maps.TrafficLayer();
+      sharedInfoWindow = new google.maps.InfoWindow();
 
-    const esriStreets = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
-      attribution: '&copy; Esri',
-      maxZoom: 19
-    });
-    const osmStandard = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution: '&copy; OpenStreetMap',
-      maxZoom: 19
-    });
-    const esriSat = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
-      attribution: '&copy; Esri',
-      maxZoom: 19
-    });
+      gmap.addListener('click', function(e) {
+        if (!pickTarget) return;
+        const lat = e.latLng.lat().toFixed(6);
+        const lng = e.latLng.lng().toFixed(6);
 
-    function setupMapLayers() {
-      if (layersControl) map.removeControl(layersControl);
-      if (visicomLayer && map.hasLayer(visicomLayer)) map.removeLayer(visicomLayer);
-      if (map.hasLayer(esriStreets)) map.removeLayer(esriStreets);
-      if (map.hasLayer(osmStandard)) map.removeLayer(osmStandard);
+        if (pickTarget === 'warehouse') {
+          document.getElementById('wh-coords').value = `${lat}, ${lng}`;
+        } else if (pickTarget === 'order') {
+          document.getElementById('ord-lat').value = lat;
+          document.getElementById('ord-lng').value = lng;
+          document.getElementById('geo-suggestions').classList.remove('open');
+          document.getElementById('ord-coords-status').innerHTML = `<span style="color:#059669;font-weight:600;">✅ Точка выбрана: ${lat}, ${lng}</span>`;
+          if (!document.getElementById('ord-address').value.trim()) {
+            document.getElementById('ord-address').value = `Точка на карте (${lat}, ${lng})`;
+          }
+        }
 
-      const key = getVisicomKey();
-      const keyBtn = document.getElementById('visicom-key-btn');
-      const baseLayers = {};
+        if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+        cancelPickMode();
+      });
 
-      if (key) {
-        keyBtn.textContent = '🔑 Visicom OK';
-        keyBtn.classList.add('ok');
-        visicomLayer = L.tileLayer(`https://tms{s}.visicom.ua/2.0.0/planet3/base/{z}/{x}/{y}.png?key=${encodeURIComponent(key)}&lang=uk`, {
-          attribution: 'Картографічні дані &copy; АТ «Візіком»',
-          subdomains: '123',
-          maxZoom: 19,
-          tms: true
-        });
-        visicomLayer.addTo(map);
-        baseLayers["Visicom (Україна)"] = visicomLayer;
-      } else {
-        keyBtn.textContent = '🔑 Visicom';
-        keyBtn.classList.remove('ok');
-        esriStreets.addTo(map);
-      }
+      renderWarehouses();
+    };
 
-      baseLayers["Схема (Esri)"] = esriStreets;
-      baseLayers["OpenStreetMap"] = osmStandard;
-      baseLayers["Спутник"] = esriSat;
-
-      layersControl = L.control.layers(baseLayers, null, { position: 'topright' }).addTo(map);
+    function toggleTraffic() {
+      if (!gmap || !trafficLayer) return;
+      isTrafficOn = !isTrafficOn;
+      trafficLayer.setMap(isTrafficOn ? gmap : null);
+      document.getElementById('traffic-btn').classList.toggle('active', isTrafficOn);
     }
 
-    setupMapLayers();
-    warehouseMarkers.addTo(map);
-    routeLayer.addTo(map);
-
-    function openVisicomModal() {
-      document.getElementById('visicom-api-input').value = getVisicomKey();
-      document.getElementById('visicom-modal').classList.add('open');
-    }
-
-    function closeVisicomModal() {
-      document.getElementById('visicom-modal').classList.remove('open');
-    }
-
-    function saveVisicomKey() {
-      const val = document.getElementById('visicom-api-input').value.trim();
-      localStorage.setItem(VISICOM_KEY_STORAGE, val);
-      closeVisicomModal();
-      setupMapLayers();
-      if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+    function toggleMapType() {
+      if (!gmap) return;
+      isHybrid = !isHybrid;
+      gmap.setMapTypeId(isHybrid ? 'hybrid' : 'roadmap');
+      const btn = document.getElementById('maptype-btn');
+      btn.classList.toggle('active', isHybrid);
+      btn.textContent = isHybrid ? '🗺️ Схема' : '🛰️ Спутник';
     }
 
     function populateStartSelect() {
@@ -711,7 +655,9 @@
       document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
       document.getElementById(`screen-${tab}`).classList.add('active');
       document.getElementById(`tab-${tab}`).classList.add('active');
-      if (tab === 'map') setTimeout(() => map.invalidateSize(), 100);
+      if (tab === 'map' && gmap) {
+        setTimeout(() => google.maps.event.trigger(gmap, 'resize'), 100);
+      }
     }
 
     function startPickMode(target) {
@@ -720,6 +666,7 @@
         ? '📍 Кликни на ворота склада на карте'
         : '📍 Кликни на дом клиента на карте';
       document.getElementById('pick-banner').classList.add('active');
+      document.getElementById('map-controls').style.display = 'none';
       switchTab('map');
     }
 
@@ -727,6 +674,7 @@
       const prev = pickTarget;
       pickTarget = null;
       document.getElementById('pick-banner').classList.remove('active');
+      document.getElementById('map-controls').style.display = 'flex';
       if (prev === 'warehouse') {
         switchTab('warehouses');
         toggleAddForm(true);
@@ -735,143 +683,92 @@
       }
     }
 
-    map.on('click', function(e) {
-      if (!pickTarget) return;
-      const lat = e.latlng.lat.toFixed(6);
-      const lng = e.latlng.lng.toFixed(6);
-
-      if (pickTarget === 'warehouse') {
-        document.getElementById('wh-coords').value = `${lat}, ${lng}`;
-      } else if (pickTarget === 'order') {
-        document.getElementById('ord-lat').value = lat;
-        document.getElementById('ord-lng').value = lng;
-        document.getElementById('geo-suggestions').classList.remove('open');
-        document.getElementById('ord-coords-status').innerHTML = `<span style="color:#059669;font-weight:600;">✅ Точка выбрана: ${lat}, ${lng}</span>`;
-        if (!document.getElementById('ord-address').value.trim()) {
-          document.getElementById('ord-address').value = `Точка на карте (${lat}, ${lng})`;
-        }
-      }
-
-      if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
-      cancelPickMode();
-    });
-
-    // --- ПОИСК АДРЕСОВ ЧЕРЕЗ VISICOM DATA API v5.0 (+ РЕЗЕРВ NOMINATIM) ---
+    // --- ГЕОКОДИРОВАНИЕ АДРЕСОВ ЧЕРЕЗ GOOGLE GEOCODING API ---
     function selectGeoCandidate(lat, lng, fullLabel) {
       document.getElementById('ord-lat').value = lat.toFixed(6);
       document.getElementById('ord-lng').value = lng.toFixed(6);
       document.getElementById('ord-address').value = fullLabel;
       document.getElementById('geo-suggestions').classList.remove('open');
-      document.getElementById('ord-coords-status').innerHTML = `<span style="color:#059669;font-weight:600;">✅ Координаты зафиксированы (${lat.toFixed(5)}, ${lng.toFixed(5)})</span>`;
+      document.getElementById('ord-coords-status').innerHTML = `<span style="color:#059669;font-weight:600;">✅ Google Maps: ${lat.toFixed(5)}, ${lng.toFixed(5)}</span>`;
       if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
     }
 
-    async function geocodeClientAddress(autoSelectFirst = false) {
-      const rawAddr = document.getElementById('ord-address').value.trim();
-      const statusEl = document.getElementById('ord-coords-status');
-      const sugBox = document.getElementById('geo-suggestions');
-      const btn = document.getElementById('geo-btn');
+    function geocodeClientAddress(autoSelectFirst = false) {
+      return new Promise((resolve) => {
+        const rawAddr = document.getElementById('ord-address').value.trim();
+        const statusEl = document.getElementById('ord-coords-status');
+        const sugBox = document.getElementById('geo-suggestions');
+        const btn = document.getElementById('geo-btn');
 
-      sugBox.classList.remove('open');
-      sugBox.innerHTML = '';
+        sugBox.classList.remove('open');
+        sugBox.innerHTML = '';
 
-      if (!rawAddr) {
-        statusEl.innerHTML = '<span style="color:#dc2626;">Введи улицу и номер дома</span>';
-        return;
-      }
+        if (!rawAddr) {
+          statusEl.innerHTML = '<span style="color:#dc2626;">Введи улицу и номер дома</span>';
+          return resolve(false);
+        }
 
-      // Проверка прямых координат (например из Google Maps)
-      const coordMatch = rawAddr.match(/(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/);
-      if (coordMatch) {
-        const lat = parseFloat(coordMatch[1]);
-        const lng = parseFloat(coordMatch[2]);
-        selectGeoCandidate(lat, lng, rawAddr);
-        return;
-      }
+        const coordMatch = rawAddr.match(/(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/);
+        if (coordMatch) {
+          selectGeoCandidate(parseFloat(coordMatch[1]), parseFloat(coordMatch[2]), rawAddr);
+          return resolve(true);
+        }
 
-      btn.disabled = true;
-      btn.textContent = '⏳...';
-      statusEl.textContent = 'Поиск адреса...';
+        if (!geocoder) {
+          statusEl.innerHTML = '<span style="color:#dc2626;">Карта ещё загружается, попробуй через секунду или ткни 📍 на карте.</span>';
+          return resolve(false);
+        }
 
-      const visicomKey = getVisicomKey();
+        btn.disabled = true;
+        btn.textContent = '⏳...';
+        statusEl.textContent = 'Поиск адреса в Google Картах...';
 
-      try {
-        if (visicomKey) {
-          // Visicom Data API 5.0 Geocode (приоритет вокруг Киева: near=30.5234,50.4501)
-          const url = `https://api.visicom.ua/data-api/5.0/uk/geocode.json?text=${encodeURIComponent(rawAddr)}&near=30.5234,50.4501&country=UA&limit=5&key=${encodeURIComponent(visicomKey)}`;
-          const res = await fetch(url);
-          const data = await res.json();
+        const query = rawAddr.toLowerCase().includes('київ') || rawAddr.toLowerCase().includes('киев')
+          ? rawAddr
+          : `${rawAddr}, Київська область, Україна`;
 
-          let features = [];
-          if (data && data.type === 'FeatureCollection' && Array.isArray(data.features)) {
-            features = data.features;
-          } else if (data && data.type === 'Feature') {
-            features = [data];
-          }
+        const kyivBounds = new google.maps.LatLngBounds(
+          new google.maps.LatLng(50.10, 29.80),
+          new google.maps.LatLng(50.80, 31.20)
+        );
 
-          if (features.length > 0) {
-            const parsed = features.map(f => {
-              const p = f.properties || {};
-              const coords = f.geo_centroid?.coordinates || (f.geometry?.type === 'Point' ? f.geometry.coordinates : null);
-              if (!coords) return null;
-              const lng = parseFloat(coords[0]);
-              const lat = parseFloat(coords[1]);
-              const settlement = [p.settlement_type, p.settlement].filter(Boolean).join(' ');
-              const street = [p.street_type, p.street].filter(Boolean).join(' ');
-              const house = p.name || '';
-              const title = [settlement, street, house].filter(Boolean).join(', ') || p.vitrine || rawAddr;
-              const sub = [p.level1, p.level2].filter(Boolean).join(', ');
-              return { lat, lng, title, sub };
-            }).filter(Boolean);
+        geocoder.geocode({
+          address: query,
+          bounds: kyivBounds,
+          componentRestrictions: { country: 'UA' },
+          language: 'ru'
+        }, function(results, status) {
+          btn.disabled = false;
+          btn.textContent = '🔍 Найти';
+
+          if (status === 'OK' && results && results.length > 0) {
+            const parsed = results.slice(0, 5).map(r => {
+              const loc = r.geometry.location;
+              const shortAddr = r.formatted_address.replace(', Украина', '').replace(', Україна', '');
+              return { lat: loc.lat(), lng: loc.lng(), title: shortAddr };
+            });
 
             if (parsed.length === 1 || autoSelectFirst) {
               selectGeoCandidate(parsed[0].lat, parsed[0].lng, parsed[0].title);
-              return;
-            } else if (parsed.length > 1) {
-              // Сразу ставим первый вариант, но показываем список на выбор, если домов несколько
+              return resolve(true);
+            } else {
               document.getElementById('ord-lat').value = parsed[0].lat.toFixed(6);
               document.getElementById('ord-lng').value = parsed[0].lng.toFixed(6);
               statusEl.innerHTML = `<span style="color:#059669;font-weight:600;">✅ Выбран 1-й вариант (или уточни ниже):</span>`;
 
               sugBox.innerHTML = parsed.map(item => {
                 const safeTitle = item.title.replace(/'/g, "\\'");
-                return `
-                  <div class="geo-sug-item" onclick="selectGeoCandidate(${item.lat}, ${item.lng}, '${safeTitle}')">
-                    <div><b>${item.title}</b></div>
-                    ${item.sub ? `<div class="geo-sug-sub">${item.sub}</div>` : ''}
-                  </div>
-                `;
+                return `<div class="geo-sug-item" onclick="selectGeoCandidate(${item.lat}, ${item.lng}, '${safeTitle}')"><b>${item.title}</b></div>`;
               }).join('');
               sugBox.classList.add('open');
-              return;
+              return resolve(true);
             }
+          } else {
+            statusEl.innerHTML = '<span style="color:#d97706;">⚠️ Не найдено по тексту. Нажми 📍 рядом и укажи точку на карте.</span>';
+            return resolve(false);
           }
-        }
-
-        // Резервный поиск через OpenStreetMap Nominatim (если ключ Visicom не задан или ничего не вернул)
-        const query = rawAddr.toLowerCase().includes('київ') || rawAddr.toLowerCase().includes('киев')
-          ? rawAddr
-          : `${rawAddr}, Київська область, Україна`;
-        const osmUrl = `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=ua&viewbox=29.8,50.8,31.2,50.1&q=${encodeURIComponent(query)}`;
-        const osmRes = await fetch(osmUrl, { headers: { 'Accept-Language': 'uk,ru' } });
-        const osmData = await osmRes.json();
-
-        if (osmData && osmData.length > 0) {
-          const lat = parseFloat(osmData[0].lat);
-          const lng = parseFloat(osmData[0].lon);
-          document.getElementById('ord-lat').value = lat.toFixed(6);
-          document.getElementById('ord-lng').value = lng.toFixed(6);
-          const shortName = osmData[0].display_name.split(',').slice(0, 3).join(',');
-          statusEl.innerHTML = `<span style="color:#059669;font-weight:600;">✅ Найдено (OSM): ${shortName}</span>`;
-        } else {
-          statusEl.innerHTML = '<span style="color:#d97706;">⚠️ Не найдено. Нажми 📍 рядом и укажи дом на карте.</span>';
-        }
-      } catch (err) {
-        statusEl.innerHTML = '<span style="color:#dc2626;">Ошибка поиска. Укажи точкой 📍 на карте.</span>';
-      } finally {
-        btn.disabled = false;
-        btn.textContent = '🔍 Найти';
-      }
+        });
+      });
     }
 
     function renderOrderWarehouseChips() {
@@ -954,7 +851,7 @@
       orders = [];
       builtRouteSteps = [];
       localStorage.setItem(ORD_STORAGE_KEY, JSON.stringify(orders));
-      routeLayer.clearLayers();
+      clearRouteOverlays();
       document.getElementById('route-result-container').style.display = 'none';
       document.getElementById('route-summary-bar').classList.remove('active');
       renderOrders();
@@ -1123,20 +1020,66 @@
       }
     }
 
-    async function drawRouteOnMapAndList(startPos, steps) {
-      routeLayer.clearLayers();
+    function clearRouteOverlays() {
+      gRouteOverlays.forEach(item => item.setMap(null));
+      gRouteOverlays = [];
+    }
 
-      L.marker([startPos.lat, startPos.lng], {
-        icon: L.divIcon({ className: '', html: `<div class="custom-pin pin-start">S</div>`, iconSize: [28, 28], iconAnchor: [14, 14] })
-      }).bindPopup(`<b>Старт:</b> ${startPos.label}`).addTo(routeLayer);
+    async function drawRouteOnMapAndList(startPos, steps) {
+      clearRouteOverlays();
+
+      const bounds = gmap ? new google.maps.LatLngBounds() : null;
+
+      if (gmap) {
+        const startLatLng = { lat: startPos.lat, lng: startPos.lng };
+        bounds.extend(startLatLng);
+        const startMarker = new google.maps.Marker({
+          position: startLatLng,
+          map: gmap,
+          label: { text: 'S', color: '#ffffff', fontWeight: 'bold', fontSize: '12px' },
+          icon: {
+            path: google.maps.SymbolPath.CIRCLE,
+            scale: 13,
+            fillColor: '#111827',
+            fillOpacity: 1,
+            strokeColor: '#ffffff',
+            strokeWeight: 2
+          },
+          zIndex: 500
+        });
+        startMarker.addListener('click', () => {
+          sharedInfoWindow.setContent(`<b>Старт:</b> ${startPos.label}`);
+          sharedInfoWindow.open(gmap, startMarker);
+        });
+        gRouteOverlays.push(startMarker);
+      }
 
       const coordsList = [`${startPos.lng},${startPos.lat}`];
       steps.forEach((st, idx) => {
         coordsList.push(`${st.lng},${st.lat}`);
-        const pinClass = st.type === 'warehouse' ? 'pin-wh' : 'pin-client';
-        L.marker([st.lat, st.lng], {
-          icon: L.divIcon({ className: '', html: `<div class="custom-pin ${pinClass}">${idx + 1}</div>`, iconSize: [28, 28], iconAnchor: [14, 14] })
-        }).bindPopup(`<b>${idx + 1}. ${st.title}</b><br>${st.subtitle}`).addTo(routeLayer);
+        if (gmap) {
+          const pos = { lat: st.lat, lng: st.lng };
+          bounds.extend(pos);
+          const m = new google.maps.Marker({
+            position: pos,
+            map: gmap,
+            label: { text: String(idx + 1), color: '#ffffff', fontWeight: 'bold', fontSize: '12px' },
+            icon: {
+              path: google.maps.SymbolPath.CIRCLE,
+              scale: 14,
+              fillColor: st.type === 'warehouse' ? '#2563eb' : '#10b981',
+              fillOpacity: 1,
+              strokeColor: '#ffffff',
+              strokeWeight: 2
+            },
+            zIndex: 600 + idx
+          });
+          m.addListener('click', () => {
+            sharedInfoWindow.setContent(`<b>${idx + 1}. ${st.title}</b><br>${st.subtitle}`);
+            sharedInfoWindow.open(gmap, m);
+          });
+          gRouteOverlays.push(m);
+        }
       });
 
       let distKm = 0;
@@ -1149,22 +1092,42 @@
           const route = data.routes[0];
           distKm = (route.distance / 1000).toFixed(1);
           durMin = Math.round(route.duration / 60);
-          const geoLine = L.geoJSON(route.geometry, {
-            style: { color: '#2563eb', weight: 5, opacity: 0.85 }
-          }).addTo(routeLayer);
-          map.fitBounds(geoLine.getBounds(), { padding: [35, 35] });
+
+          if (gmap && route.geometry && Array.isArray(route.geometry.coordinates)) {
+            const path = route.geometry.coordinates.map(c => ({ lat: c[1], lng: c[0] }));
+            const poly = new google.maps.Polyline({
+              path: path,
+              geodesic: true,
+              strokeColor: '#2563eb',
+              strokeOpacity: 0.85,
+              strokeWeight: 5,
+              map: gmap
+            });
+            gRouteOverlays.push(poly);
+            gmap.fitBounds(bounds, 45);
+          }
         } else {
           throw new Error('OSRM fallback');
         }
       } catch (e) {
-        const latlngs = [[startPos.lat, startPos.lng], ...steps.map(s => [s.lat, s.lng])];
+        const latlngs = [{ lat: startPos.lat, lng: startPos.lng }, ...steps.map(s => ({ lat: s.lat, lng: s.lng }))];
         for (let i = 0; i < latlngs.length - 1; i++) {
-          distKm += haversineDist(latlngs[i][0], latlngs[i][1], latlngs[i + 1][0], latlngs[i + 1][1]) * 1.25;
+          distKm += haversineDist(latlngs[i].lat, latlngs[i].lng, latlngs[i + 1].lat, latlngs[i + 1].lng) * 1.25;
         }
         distKm = distKm.toFixed(1);
         durMin = Math.round(distKm * 1.8);
-        const poly = L.polyline(latlngs, { color: '#2563eb', weight: 4, dashArray: '6, 6' }).addTo(routeLayer);
-        map.fitBounds(poly.getBounds(), { padding: [35, 35] });
+        if (gmap) {
+          const poly = new google.maps.Polyline({
+            path: latlngs,
+            geodesic: true,
+            strokeColor: '#2563eb',
+            strokeOpacity: 0.75,
+            strokeWeight: 4,
+            map: gmap
+          });
+          gRouteOverlays.push(poly);
+          gmap.fitBounds(bounds, 45);
+        }
       }
 
       const statsText = `~${distKm} км • ~${durMin} мин в пути`;
@@ -1355,32 +1318,53 @@
 
     function focusWarehouse(lat, lng) {
       switchTab('map');
-      map.setView([lat, lng], 16);
+      if (gmap) {
+        gmap.setCenter({ lat, lng });
+        gmap.setZoom(16);
+      }
     }
 
     function renderWarehouses() {
       const query = (document.getElementById('wh-search')?.value || '').toLowerCase().trim();
       document.getElementById('wh-count-tab').textContent = warehouses.length;
       const listEl = document.getElementById('warehouses-list');
-      warehouseMarkers.clearLayers();
 
-      warehouses.forEach(w => {
-        const safePhone = (w.phone || '').replace(/'/g, "\\'");
-        const popupHtml = `
-          <b>🏭 ${w.name}</b><br>
-          ${w.note ? `<span style="color:#d97706;">🔑 ${w.note}</span><br>` : ''}
-          ${w.phone ? `<div style="margin-top:5px;">📞 <span style="user-select:all;-webkit-user-select:all;font-weight:600;">${w.phone}</span> <button type="button" onclick="copyPhone('${safePhone}', this)" style="margin-left:4px;padding:2px 6px;border:1px solid #ccc;border-radius:4px;background:#fff;font-size:11px;cursor:pointer;">Копир.</button></div>` : ''}
-          <button type="button" onclick="openExternalNav(${w.lat}, ${w.lng})" style="margin-top:6px;padding:4px 8px;border:none;border-radius:6px;background:#2563eb;color:#fff;font-weight:600;cursor:pointer;">🧭 Поехать</button>
-        `;
-        const marker = L.circleMarker([w.lat, w.lng], {
-          radius: 7,
-          fillColor: '#2563eb',
-          color: '#ffffff',
-          weight: 2,
-          fillOpacity: 0.85
-        }).bindPopup(popupHtml);
-        warehouseMarkers.addLayer(marker);
-      });
+      // Очистка старых маркеров складов на Google Карте
+      gWhMarkers.forEach(m => m.setMap(null));
+      gWhMarkers = [];
+
+      if (gmap) {
+        warehouses.forEach(w => {
+          const safePhone = (w.phone || '').replace(/'/g, "\\'");
+          const marker = new google.maps.Marker({
+            position: { lat: w.lat, lng: w.lng },
+            map: gmap,
+            title: w.name,
+            icon: {
+              path: google.maps.SymbolPath.CIRCLE,
+              scale: 7,
+              fillColor: '#2563eb',
+              fillOpacity: 0.9,
+              strokeColor: '#ffffff',
+              strokeWeight: 2
+            }
+          });
+
+          const popupHtml = `
+            <div style="color:#111; font-size:13px; max-width:220px;">
+              <b>🏭 ${w.name}</b><br>
+              ${w.note ? `<span style="color:#d97706;">🔑 ${w.note}</span><br>` : ''}
+              ${w.phone ? `<div style="margin-top:4px;">📞 <span style="user-select:all;-webkit-user-select:all;font-weight:600;">${w.phone}</span></div>` : ''}
+              <button type="button" onclick="openExternalNav(${w.lat}, ${w.lng})" style="margin-top:6px;padding:4px 8px;border:none;border-radius:6px;background:#2563eb;color:#fff;font-weight:600;cursor:pointer;">🧭 Поехать</button>
+            </div>
+          `;
+          marker.addListener('click', () => {
+            sharedInfoWindow.setContent(popupHtml);
+            sharedInfoWindow.open(gmap, marker);
+          });
+          gWhMarkers.push(marker);
+        });
+      }
 
       const filtered = warehouses.filter(w =>
         w.name.toLowerCase().includes(query) ||
@@ -1456,5 +1440,7 @@
     renderOrderWarehouseChips();
     renderOrders();
   </script>
+  <!-- Подключение официального Google Maps SDK -->
+  <script async defer src="https://maps.googleapis.com/maps/api/js?key=AIzaSyDD7_sEBPN1Lc3m6uGGIecmgvWyT-Io4fg&language=ru&region=UA&callback=initGoogleMap"></script>
 </body>
 </html>
