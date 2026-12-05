@@ -7,6 +7,24 @@ tg.expand();
 
 const supabase = createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_KEY);
 
+// Прямой REST-хелпер для Supabase (работает с любым форматом ключа: sb_publishable_ и eyJ...)
+async function sbRest(path, options = {}) {
+  const url = `${CONFIG.SUPABASE_URL}/rest/v1/${path}`;
+  const headers = {
+    'apikey': CONFIG.SUPABASE_KEY,
+    'Authorization': `Bearer ${CONFIG.SUPABASE_KEY}`,
+    'Content-Type': 'application/json',
+    ...(options.headers || {})
+  };
+  const res = await fetch(url, { ...options, headers });
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`HTTP ${res.status}: ${errText}`);
+  }
+  const text = await res.text();
+  return text ? JSON.parse(text) : null;
+}
+
 // Состояние приложения
 let currentUser = null;
 let warehouses = [];
@@ -36,31 +54,29 @@ const todayStr = new Date().toISOString().split('T')[0];
 // --- 1. АВТОРИЗАЦИЯ И РОЛИ ПО TELEGRAM ID ---
 async function initAuthAndData() {
   const tgUser = tg.initDataUnsafe?.user || { id: 999999999, first_name: "Админ (Тест)", username: "local_admin" };
+  const statusBadge = document.getElementById('db-status-badge');
 
   try {
-    // Проверяем, есть ли уже пользователи в системе
-    const { data: allUsers } = await supabase.from('app_users').select('*');
-
+    const allUsers = await sbRest('app_users?select=*');
     let userRecord = (allUsers || []).find(u => Number(u.telegram_id) === Number(tgUser.id));
 
     if (!userRecord) {
-      // Самый первый зашедший пользователь становится Администратором (владельцем)
       const isFirstUser = !allUsers || allUsers.length === 0;
       const newRole = isFirstUser ? 'admin' : 'manager';
       const fullName = [tgUser.first_name, tgUser.last_name].filter(Boolean).join(' ') || `User ${tgUser.id}`;
 
-      const { data: inserted } = await supabase
-        .from('app_users')
-        .insert([{
+      const inserted = await sbRest('app_users', {
+        method: 'POST',
+        headers: { 'Prefer': 'return=representation' },
+        body: JSON.stringify([{
           telegram_id: tgUser.id,
           full_name: fullName,
           username: tgUser.username || '',
           role: newRole
         }])
-        .select()
-        .single();
+      });
 
-      userRecord = inserted || { telegram_id: tgUser.id, full_name: fullName, role: newRole, is_active: true };
+      userRecord = (inserted && inserted[0]) || { telegram_id: tgUser.id, full_name: fullName, role: newRole, is_active: true };
     }
 
     currentUser = userRecord;
@@ -76,7 +92,11 @@ async function initAuthAndData() {
     setupRealtimeSubscriptions();
   } catch (err) {
     console.error('Ошибка инициализации Supabase:', err);
-    document.getElementById('db-status-badge').textContent = 'Ошибка БД';
+    if (statusBadge) {
+      statusBadge.textContent = 'Ошибка БД';
+      statusBadge.title = err.message;
+    }
+    alert(`Ошибка подключения к базе Supabase:\n${err.message}`);
   }
 }
 
@@ -85,7 +105,6 @@ function applyRoleUI() {
   const roleNames = { admin: '👑 Админ', driver: '🚚 Водитель', manager: '💼 Менеджер' };
   document.getElementById('db-status-badge').textContent = roleNames[currentUser.role] || currentUser.role;
 
-  // Вкладку "Админ" показываем только администратору
   const adminTab = document.getElementById('tab-admin');
   if (adminTab) {
     adminTab.style.display = currentUser.role === 'admin' ? 'flex' : 'none';
@@ -94,13 +113,17 @@ function applyRoleUI() {
 
 // --- 2. REALTIME ПОДПИСКИ SUPABASE ---
 function setupRealtimeSubscriptions() {
-  supabase
-    .channel('public:all-changes')
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, () => loadOrders())
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'warehouses' }, () => loadWarehouses())
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'driver_locations' }, () => loadDriverLocations())
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'app_users' }, () => loadUsersList())
-    .subscribe();
+  try {
+    supabase
+      .channel('public:all-changes')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, () => loadOrders())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'warehouses' }, () => loadWarehouses())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'driver_locations' }, () => loadDriverLocations())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'app_users' }, () => loadUsersList())
+      .subscribe();
+  } catch (e) {
+    console.warn('Realtime fallback:', e);
+  }
 }
 
 // --- 3. ИНИЦИАЛИЗАЦИЯ GOOGLE MAPS ---
@@ -136,7 +159,7 @@ window.initGoogleMap = function() {
     }
 
     if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
-    cancelPickMode();
+    window.cancelPickMode();
   });
 
   renderWarehousesOnMap();
@@ -170,10 +193,10 @@ async function stopGpsBroadcast() {
   updateGpsUi();
 
   if (currentUser) {
-    await supabase
-      .from('driver_locations')
-      .update({ is_online: false, updated_at: new Date().toISOString() })
-      .eq('driver_id', currentUser.telegram_id);
+    await sbRest(`driver_locations?driver_id=eq.${currentUser.telegram_id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ is_online: false, updated_at: new Date().toISOString() })
+    });
   }
 }
 
@@ -185,14 +208,18 @@ function sendCurrentGpsPosition() {
       const lng = pos.coords.longitude;
       const speedKmh = pos.coords.speed ? Math.round(pos.coords.speed * 3.6) : 0;
 
-      await supabase.from('driver_locations').upsert({
-        driver_id: currentUser.telegram_id,
-        driver_name: currentUser.full_name,
-        lat,
-        lng,
-        speed: speedKmh,
-        is_online: true,
-        updated_at: new Date().toISOString()
+      await sbRest('driver_locations', {
+        method: 'POST',
+        headers: { 'Prefer': 'resolution=merge-duplicates' },
+        body: JSON.stringify([{
+          driver_id: currentUser.telegram_id,
+          driver_name: currentUser.full_name,
+          lat,
+          lng,
+          speed: speedKmh,
+          is_online: true,
+          updated_at: new Date().toISOString()
+        }])
       });
 
       const statusEl = document.getElementById('gps-status-text');
@@ -201,7 +228,7 @@ function sendCurrentGpsPosition() {
         statusEl.textContent = `В эфире • обновлено в ${time} (${speedKmh} км/ч)`;
       }
     },
-    (err) => {
+    () => {
       const statusEl = document.getElementById('gps-status-text');
       if (statusEl) statusEl.textContent = 'Нет доступа к GPS — проверь разрешения';
     },
@@ -230,7 +257,7 @@ function updateGpsUi() {
 }
 
 async function loadDriverLocations() {
-  const { data } = await supabase.from('driver_locations').select('*');
+  const data = await sbRest('driver_locations?select=*');
   driverLocations = data || [];
   renderDriversOnMap();
   renderAdminLiveMonitor();
@@ -267,12 +294,13 @@ function renderDriversOnMap() {
 
 // --- 5. РАБОТА СО СКЛАДАМИ В SUPABASE ---
 async function loadWarehouses() {
-  const { data } = await supabase.from('warehouses').select('*').order('id', { ascending: true });
+  const data = await sbRest('warehouses?select=*&order=id.asc');
   warehouses = data || [];
-  document.getElementById('wh-count-tab').textContent = warehouses.length;
-  renderWarehousesList();
+  const countEl = document.getElementById('wh-count-tab');
+  if (countEl) countEl.textContent = warehouses.length;
+  window.renderWarehousesList();
   renderWarehousesOnMap();
-  renderOrderWarehouseChips();
+  window.renderOrderWarehouseChips();
   populateStartSelect();
 }
 
@@ -315,6 +343,7 @@ function renderWarehousesOnMap() {
 window.renderWarehousesList = function() {
   const query = (document.getElementById('wh-search')?.value || '').toLowerCase().trim();
   const listEl = document.getElementById('warehouses-list');
+  if (!listEl) return;
 
   const filtered = warehouses.filter(w =>
     w.name.toLowerCase().includes(query) ||
@@ -323,7 +352,7 @@ window.renderWarehousesList = function() {
   );
 
   if (filtered.length === 0) {
-    listEl.innerHTML = '<div style="text-align:center; color:#888; font-size:13px; padding:20px;">Ничего не найдено.</div>';
+    listEl.innerHTML = '<div style="text-align:center; color:#888; font-size:13px; padding:20px;">Склады не найдены.</div>';
     return;
   }
 
@@ -371,9 +400,15 @@ window.saveWarehouse = async function() {
   }
 
   if (editId) {
-    await supabase.from('warehouses').update({ name, phone, lat: parts[0], lng: parts[1], note }).eq('id', editId);
+    await sbRest(`warehouses?id=eq.${editId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ name, phone, lat: parts[0], lng: parts[1], note })
+    });
   } else {
-    await supabase.from('warehouses').insert([{ name, phone, lat: parts[0], lng: parts[1], note }]);
+    await sbRest('warehouses', {
+      method: 'POST',
+      body: JSON.stringify([{ name, phone, lat: parts[0], lng: parts[1], note }])
+    });
   }
 
   window.resetWhForm();
@@ -382,7 +417,7 @@ window.saveWarehouse = async function() {
 };
 
 window.editWarehouse = function(id) {
-  const w = warehouses.find(item => item.id === id);
+  const w = warehouses.find(item => Number(item.id) === Number(id));
   if (!w) return;
   document.getElementById('wh-edit-id').value = w.id;
   document.getElementById('wh-name').value = w.name || '';
@@ -398,18 +433,13 @@ window.editWarehouse = function(id) {
 
 window.deleteWarehouse = async function(id) {
   if (!confirm('Удалить этот склад из общей базы?')) return;
-  await supabase.from('warehouses').delete().eq('id', id);
+  await sbRest(`warehouses?id=eq.${id}`, { method: 'DELETE' });
   await loadWarehouses();
 };
 
 // --- 6. РАБОТА С ЗАКАЗАМИ В SUPABASE ---
 async function loadOrders() {
-  const { data } = await supabase
-    .from('orders')
-    .select('*')
-    .eq('delivery_date', todayStr)
-    .order('created_at', { ascending: true });
-
+  const data = await sbRest(`orders?delivery_date=eq.${todayStr}&select=*&order=created_at.asc`);
   orders = data || [];
   document.getElementById('orders-count').textContent = `Заказов: ${orders.length}`;
   document.getElementById('ord-list-count').textContent = orders.length;
@@ -471,16 +501,19 @@ window.addOrder = async function() {
 
   const finalAddress = document.getElementById('ord-address').value.trim();
 
-  await supabase.from('orders').insert([{
-    delivery_date: todayStr,
-    address: finalAddress,
-    lat,
-    lng,
-    note,
-    warehouse_ids: Array.from(selectedWhForOrder),
-    status: 'new',
-    created_by: currentUser?.telegram_id || null
-  }]);
+  await sbRest('orders', {
+    method: 'POST',
+    body: JSON.stringify([{
+      delivery_date: todayStr,
+      address: finalAddress,
+      lat,
+      lng,
+      note,
+      warehouse_ids: Array.from(selectedWhForOrder),
+      status: 'new',
+      created_by: currentUser?.telegram_id || null
+    }])
+  });
 
   document.getElementById('ord-address').value = '';
   document.getElementById('ord-note').value = '';
@@ -492,24 +525,27 @@ window.addOrder = async function() {
   selectedWhForOrder.clear();
 
   if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
-  renderOrderWarehouseChips();
+  window.renderOrderWarehouseChips();
   await loadOrders();
 };
 
 window.toggleOrderDelivered = async function(id, currentStatus) {
   const nextStatus = currentStatus === 'delivered' ? 'new' : 'delivered';
-  await supabase.from('orders').update({ status: nextStatus }).eq('id', id);
+  await sbRest(`orders?id=eq.${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status: nextStatus })
+  });
   await loadOrders();
 };
 
 window.deleteOrder = async function(id) {
-  await supabase.from('orders').delete().eq('id', id);
+  await sbRest(`orders?id=eq.${id}`, { method: 'DELETE' });
   await loadOrders();
 };
 
 window.clearAllOrders = async function() {
   if (!confirm('Удалить все заказы за сегодня из общей базы?')) return;
-  await supabase.from('orders').delete().eq('delivery_date', todayStr);
+  await sbRest(`orders?delivery_date=eq.${todayStr}`, { method: 'DELETE' });
   builtRouteSteps = [];
   clearRouteOverlays();
   document.getElementById('route-result-container').style.display = 'none';
@@ -517,14 +553,13 @@ window.clearAllOrders = async function() {
   await loadOrders();
 };
 
-// --- 7. ПАНЕЛЬ АДМИНИСТРАТОРА (УПРАВЛЕНИЕ ПОЛЬЗОВАТЕЛЯМИ И МОНИТОРИНГ) ---
+// --- 7. ПАНЕЛЬ АДМИНИСТРАТОРА ---
 async function loadUsersList() {
-  const { data } = await supabase.from('app_users').select('*').order('created_at', { ascending: true });
-  const users = data || [];
+  const users = await sbRest('app_users?select=*&order=created_at.asc');
   const listEl = document.getElementById('admin-users-list');
   if (!listEl) return;
 
-  listEl.innerHTML = users.map(u => `
+  listEl.innerHTML = (users || []).map(u => `
     <div class="user-item">
       <div style="display:flex; justify-content:space-between; align-items:center;">
         <div>
@@ -551,10 +586,10 @@ window.addUserManually = async function() {
     return;
   }
 
-  await supabase.from('app_users').upsert({
-    telegram_id: tgId,
-    full_name: name,
-    role
+  await sbRest('app_users', {
+    method: 'POST',
+    headers: { 'Prefer': 'resolution=merge-duplicates' },
+    body: JSON.stringify([{ telegram_id: tgId, full_name: name, role }])
   });
 
   document.getElementById('admin-new-tgid').value = '';
@@ -564,7 +599,10 @@ window.addUserManually = async function() {
 };
 
 window.changeUserRole = async function(tgId, newRole) {
-  await supabase.from('app_users').update({ role: newRole }).eq('telegram_id', tgId);
+  await sbRest(`app_users?telegram_id=eq.${tgId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ role: newRole })
+  });
   if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
 };
 
@@ -677,17 +715,24 @@ window.geocodeClientAddress = function(autoSelectFirst = false) {
 window.renderOrderWarehouseChips = function() {
   const filter = (document.getElementById('ord-wh-filter')?.value || '').toLowerCase().trim();
   const container = document.getElementById('ord-wh-chips');
+  if (!container) return;
   const filtered = warehouses.filter(w => w.name.toLowerCase().includes(filter));
 
+  if (filtered.length === 0) {
+    container.innerHTML = '<div style="font-size:12px; color:#888; padding:4px;">Список складов пуст</div>';
+    return;
+  }
+
   container.innerHTML = filtered.map(w => {
-    const isSel = selectedWhForOrder.has(w.id);
+    const isSel = selectedWhForOrder.has(Number(w.id));
     return `<div class="wh-chip ${isSel ? 'selected' : ''}" onclick="window.toggleOrderWarehouse(${w.id})">${isSel ? '✓ ' : ''}${w.name}</div>`;
   }).join('');
 };
 
 window.toggleOrderWarehouse = function(whId) {
-  if (selectedWhForOrder.has(whId)) selectedWhForOrder.delete(whId);
-  else selectedWhForOrder.add(whId);
+  const numId = Number(whId);
+  if (selectedWhForOrder.has(numId)) selectedWhForOrder.delete(numId);
+  else selectedWhForOrder.add(numId);
   if (tg.HapticFeedback) tg.HapticFeedback.selectionChanged();
   window.renderOrderWarehouseChips();
 };
@@ -921,7 +966,10 @@ window.toggleStepDone = async function(idx) {
   if (!st) return;
   st.done = !st.done;
   if (st.type === 'client' && st.orderId) {
-    await supabase.from('orders').update({ status: st.done ? 'delivered' : 'new' }).eq('id', st.orderId);
+    await sbRest(`orders?id=eq.${st.orderId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status: st.done ? 'delivered' : 'new' })
+    });
   }
   if (tg.HapticFeedback) tg.HapticFeedback.impactOccurred('light');
   renderRouteStepsList();
