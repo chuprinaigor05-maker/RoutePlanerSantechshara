@@ -118,10 +118,12 @@ async function initAuthAndData() {
     console.error('Ошибка инициализации Supabase:', err);
     if (statusBadge) {
       statusBadge.textContent = 'Ошибка БД';
-      statusBadge.title = err.message;
+    }
+    const listEl = document.getElementById('orders-list');
+    if (listEl) {
+      listEl.innerHTML = `<div style="padding:12px; background:#fef2f2; color:#dc2626; border:1px solid #fecaca; border-radius:8px; font-size:12px;"><b>Детали ошибки:</b> ${err.message}</div>`;
     }
   }
-}
 
 function applyRoleUI() {
   if (!currentUser) return;
