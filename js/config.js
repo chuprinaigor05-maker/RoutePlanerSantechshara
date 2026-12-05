@@ -7,5 +7,9 @@ export const CONFIG = {
     lng: 30.4675,
     label: "Оболонь / Минский массив"
   },
-  GPS_INTERVAL_MS: 15000 // Отправка геопозиции каждые 15 секунд
+  END_POINTS: {
+    home: { lat: 50.501539, lng: 30.494784, label: "🏠 Дом" },
+    office: { lat: 50.473765, lng: 30.587983, label: "🏢 Офис" }
+  },
+  GPS_INTERVAL_MS: 15000
 };
