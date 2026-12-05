@@ -1371,13 +1371,14 @@ window.handleSafeAddressInput = function(rawVal) {
         .sort((a, b) => a.rank - b.rank)
         .slice(0, 6);
 
+      sugBox.style.cssText = 'background:#1e293b !important; border:1px solid #334155 !important; border-radius:10px; overflow:hidden; margin-top:6px;';
       sugBox.innerHTML = items.map(item => {
         const safeId = item.placeId.replace(/'/g, "\\'");
         const safeLabel = item.fullText.replace(', Україна', '').replace(', Украина', '').replace(/'/g, "\\'");
         return `
-          <div class="geo-sug-item" style="padding:10px 12px; border-bottom:1px solid rgba(128,128,128,0.2);" onclick="window.pickKyivPrediction('${safeId}', '${safeLabel}')">
-            <div style="font-weight:600; font-size:14px; color:var(--tg-theme-text-color, #ffffff);">${item.mainText}</div>
-            ${item.secondaryText ? `<div style="font-size:12px; color:var(--tg-theme-hint-color, #9ca3af); margin-top:2px;">${item.secondaryText}</div>` : ''}
+          <div class="geo-sug-item" style="background:#1e293b !important; padding:10px 12px; border-bottom:1px solid #334155; cursor:pointer;" onclick="window.pickKyivPrediction('${safeId}', '${safeLabel}')">
+            <div style="font-weight:600; font-size:14px; color:#ffffff !important;">${item.mainText}</div>
+            ${item.secondaryText ? `<div style="font-size:12px; color:#cbd5e1 !important; margin-top:2px;">${item.secondaryText}</div>` : ''}
           </div>
         `;
       }).join('');
