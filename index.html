@@ -159,39 +159,27 @@
       margin-top: 8px;
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 8px;
       flex-wrap: wrap;
     }
-    .wh-phone-link {
+    .wh-phone-text {
       font-size: 14px;
-      font-weight: 700;
-      color: #059669;
-      background: #10b98118;
-      padding: 6px 10px;
-      border-radius: 8px;
-      border: none;
-      cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-    }
-    .wh-tg-btn {
-      font-size: 12px;
       font-weight: 600;
-      padding: 6px 9px;
+      color: var(--tg-theme-text-color, #111827);
+      background: rgba(128,128,128,0.1);
+      padding: 5px 10px;
       border-radius: 8px;
-      border: none;
-      background: #0ea5e920;
-      color: #0284c7;
-      cursor: pointer;
+      user-select: all;
+      -webkit-user-select: all;
     }
     .wh-copy-btn {
       font-size: 12px;
-      padding: 6px 8px;
+      font-weight: 600;
+      padding: 6px 10px;
       border-radius: 8px;
       border: 1px solid rgba(128,128,128,0.25);
-      background: transparent;
-      color: var(--tg-theme-hint-color, #6b7280);
+      background-color: var(--tg-theme-bg-color, #ffffff);
+      color: var(--tg-theme-text-color, #111827);
       cursor: pointer;
     }
     .wh-meta { font-size: 12px; color: var(--tg-theme-hint-color, #6b7280); margin-top: 6px; line-height: 1.4; }
@@ -208,7 +196,6 @@
       align-items: center;
       gap: 4px;
     }
-    .wh-btn-call { background: #10b981; color: #ffffff; }
     .wh-btn-map { background: #10b98120; color: #059669; }
     .wh-btn-nav { background: #2563eb20; color: #2563eb; }
     .wh-btn-edit { background: rgba(128,128,128,0.15); color: var(--tg-theme-text-color, #374151); }
@@ -275,7 +262,7 @@
             <input type="text" id="wh-name" placeholder="Название склада">
           </div>
           <div class="input-group">
-            <label>Телефон кладовщика (для звонка в 1 клик)</label>
+            <label>Телефон кладовщика</label>
             <input type="tel" id="wh-phone" placeholder="+380671234567 или 0671234567">
           </div>
           <div class="input-group">
@@ -323,13 +310,6 @@
     const tg = window.Telegram.WebApp;
     tg.ready();
     tg.expand();
-
-    // Перехват вызова при открытии редиректа в Safari на iPhone
-    const urlParams = new URLSearchParams(window.location.search);
-    const callTarget = urlParams.get('call');
-    if (callTarget) {
-      window.location.href = `tel:${callTarget}`;
-    }
 
     const DEFAULT_WAREHOUSES = [
       { id: 1, name: "Коломиец (Основний склад)", phone: "", lat: 50.540481, lng: 30.642837, note: "Позвонити в дзвоник" },
@@ -407,57 +387,38 @@
 
     warehouseMarkers.addTo(map);
 
-    function normalizePhone(phone) {
-      if (!phone) return '';
-      let digits = phone.replace(/[^\d+]/g, '');
-      if (digits.startsWith('0') && digits.length === 10) {
-        digits = '+38' + digits;
-      } else if (digits.startsWith('380') && !digits.startsWith('+')) {
-        digits = '+' + digits;
-      }
-      return digits;
-    }
-
-    function callPhone(rawPhone) {
-      const cleanPhone = normalizePhone(rawPhone);
-      if (!cleanPhone) return;
-
-      if (tg.HapticFeedback) {
-        tg.HapticFeedback.impactOccurred('medium');
-      }
-
-      const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
-                    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-
-      if (isIOS && tg && typeof tg.openLink === 'function') {
-        const baseUrl = window.location.href.split('?')[0];
-        const redirectUrl = `${baseUrl}?call=${encodeURIComponent(cleanPhone)}`;
-        tg.openLink(redirectUrl);
-      } else {
-        window.location.href = `tel:${cleanPhone}`;
-      }
-    }
-
-    function openTelegramChat(rawPhone) {
-      const cleanPhone = normalizePhone(rawPhone);
-      if (!cleanPhone) return;
-      const tgUrl = `https://t.me/${cleanPhone}`;
-      if (tg && typeof tg.openTelegramLink === 'function') {
-        tg.openTelegramLink(tgUrl);
-      } else {
-        window.open(tgUrl, '_blank');
-      }
-    }
-
+    // Копирование номера в буфер обмена (работает в любом WebView)
     function copyPhone(rawPhone, btnEl) {
-      const cleanPhone = normalizePhone(rawPhone) || rawPhone;
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(cleanPhone).then(() => {
+      if (!rawPhone) return;
+      const done = () => {
+        if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+        if (btnEl) {
           const orig = btnEl.textContent;
-          btnEl.textContent = '✅';
+          btnEl.textContent = '✅ Скопировано';
           setTimeout(() => { btnEl.textContent = orig; }, 1500);
-        });
+        }
+      };
+
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(rawPhone).then(done).catch(() => fallbackCopy(rawPhone, done));
+      } else {
+        fallbackCopy(rawPhone, done);
       }
+    }
+
+    function fallbackCopy(text, callback) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      try {
+        document.execCommand('copy');
+        if (callback) callback();
+      } catch (e) {}
+      document.body.removeChild(ta);
     }
 
     function openExternalNav(lat, lng) {
@@ -609,9 +570,8 @@
         const popupHtml = `
           <b>🏭 ${w.name}</b><br>
           ${w.note ? `<span style="color:#d97706;">🔑 ${w.note}</span><br>` : ''}
-          ${w.phone ? `<button type="button" onclick="callPhone('${safePhone}')" style="margin-top:6px;margin-right:4px;padding:4px 8px;border:none;border-radius:6px;background:#10b981;color:#fff;font-weight:600;cursor:pointer;">📞 ${w.phone}</button>` : ''}
-          ${w.phone ? `<button type="button" onclick="openTelegramChat('${safePhone}')" style="margin-top:6px;margin-right:4px;padding:4px 8px;border:none;border-radius:6px;background:#0284c7;color:#fff;font-weight:600;cursor:pointer;">💬 ТГ</button>` : ''}
-          <button type="button" onclick="openExternalNav(${w.lat}, ${w.lng})" style="margin-top:6px;padding:4px 8px;border:none;border-radius:6px;background:#2563eb;color:#fff;font-weight:600;cursor:pointer;">🧭 Ехать</button>
+          ${w.phone ? `<div style="margin-top:5px;">📞 <span style="user-select:all;-webkit-user-select:all;font-weight:600;">${w.phone}</span> <button type="button" onclick="copyPhone('${safePhone}', this)" style="margin-left:4px;padding:2px 6px;border:1px solid #ccc;border-radius:4px;background:#fff;font-size:11px;cursor:pointer;">Копир.</button></div>` : ''}
+          <button type="button" onclick="openExternalNav(${w.lat}, ${w.lng})" style="margin-top:6px;padding:4px 8px;border:none;border-radius:6px;background:#2563eb;color:#fff;font-weight:600;cursor:pointer;">🧭 Поехать</button>
         `;
         const marker = L.circleMarker([w.lat, w.lng], {
           radius: 8,
@@ -644,14 +604,12 @@
             ${w.note ? `<div class="wh-note-badge">🔑 ${w.note}</div>` : ''}
             ${w.phone ? `
               <div class="wh-phone-row">
-                <button type="button" class="wh-phone-link" onclick="callPhone('${safePhone}')">📞 ${w.phone}</button>
-                <button type="button" class="wh-tg-btn" onclick="openTelegramChat('${safePhone}')">💬 ТГ</button>
-                <button type="button" class="wh-copy-btn" onclick="copyPhone('${safePhone}', this)">Копир.</button>
+                <span class="wh-phone-text">📞 ${w.phone}</span>
+                <button type="button" class="wh-copy-btn" onclick="copyPhone('${safePhone}', this)">📋 Копировать</button>
               </div>
             ` : ''}
             <div class="wh-meta">🌐 ${w.lat}, ${w.lng}</div>
             <div class="wh-actions">
-              ${w.phone ? `<button type="button" class="wh-btn wh-btn-call" onclick="callPhone('${safePhone}')">📞 Звонок</button>` : ''}
               <button type="button" class="wh-btn wh-btn-map" onclick="focusWarehouse(${w.lat}, ${w.lng})">📍 Карта</button>
               <button type="button" class="wh-btn wh-btn-nav" onclick="openExternalNav(${w.lat}, ${w.lng})">🧭 Ехать</button>
               <button type="button" class="wh-btn wh-btn-edit" onclick="editWarehouse(${w.id})">✏️ Изм.</button>
