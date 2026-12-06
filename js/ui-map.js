@@ -202,10 +202,7 @@ export function buildDriverPopupHtml(driver) {
 
       <div style="display:flex; justify-content:space-between; align-items:center; margin-top:8px; padding-top:6px; border-top:1px solid #e5e7eb;">
         <span style="font-size:11px; font-weight:700; color:#374151 !important;">Склады по пути (${list.length}):</span>
-        <div style="display:flex; gap:4px;">
-          <button type="button" onclick="window.setDriverSearchRadius(${driver.driver_id}, 5)" style="padding:2px 7px; border-radius:5px; border:1px solid #2563eb; font-size:11px; font-weight:600; cursor:pointer; background:${state.nearbyRadiusKm === 5 ? '#2563eb' : '#fff'}; color:${state.nearbyRadiusKm === 5 ? '#fff' : '#2563eb'} !important;">5 км</button>
-          <button type="button" onclick="window.setDriverSearchRadius(${driver.driver_id}, 10)" style="padding:2px 7px; border-radius:5px; border:1px solid #2563eb; font-size:11px; font-weight:600; cursor:pointer; background:${state.nearbyRadiusKm === 10 ? '#2563eb' : '#fff'}; color:${state.nearbyRadiusKm === 10 ? '#fff' : '#2563eb'} !important;">10 км</button>
-        </div>
+        <span style="font-size:11px; font-weight:700; color:#2563eb !important;">радиус ${state.nearbyRadiusKm} км</span>
       </div>
 
       <div style="max-height:175px; overflow-y:auto; margin-top:4px;">
