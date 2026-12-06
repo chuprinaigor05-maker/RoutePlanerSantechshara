@@ -1,223 +1,206 @@
-import { CONFIG } from './config.js';
-import { state, haptic } from './state.js';
-import { esc, stripCountry, isValidLatLng } from './utils.js';
+import {
+  state, sbRest, haptic, getEffectiveRadiusKm, isDriverOnline, canBroadcastLocation
+} from './state.js';
+import { esc, formatTime, isValidLatLng } from './utils.js';
+import { hydrateSharedRouteFromDrivers, getOwnRoutePayload } from './route.js';
 
-let safeGeoTimer = null;
-let placesRequestSeq = 0; // отбрасываем ответы на устаревшие запросы
+let driversMapCallback = null;
+let refreshDriverPopupCallback = null;
 
-const setStatusHtml = (el, html) => { if (el) el.innerHTML = html; };
-const statusColor = (color, text) => `<span style="color:${color};">${esc(text)}</span>`;
-
-export function selectGeoCandidate(lat, lng, fullLabel) {
-  if (!isValidLatLng(lat, lng)) return;
-  document.getElementById('ord-lat').value = lat.toFixed(6);
-  document.getElementById('ord-lng').value = lng.toFixed(6);
-  document.getElementById('ord-address').value = stripCountry(fullLabel);
-  document.getElementById('geo-suggestions').classList.remove('open');
-  setStatusHtml(
-    document.getElementById('ord-coords-status'),
-    `<span style="color:#059669;font-weight:600;">✅ Google Maps: ${esc(lat.toFixed(5))}, ${esc(lng.toFixed(5))}</span>`
-  );
-  haptic('success');
+export function registerGpsCallbacks({ onRenderDriversOnMap, onRefreshDriverPopup }) {
+  driversMapCallback = onRenderDriversOnMap;
+  refreshDriverPopupCallback = onRefreshDriverPopup;
 }
 
-export function handleSafeAddressInput(rawVal) {
-  const sugBox = document.getElementById('geo-suggestions');
-  const statusEl = document.getElementById('ord-coords-status');
+const RADIUS_KEY = 'driver_nearby_radius_km';
 
-  document.getElementById('ord-lat').value = '';
-  document.getElementById('ord-lng').value = '';
+function saveRadiusLocally(value) {
+  try { localStorage.setItem(RADIUS_KEY, String(value)); } catch (e) { /* не критично */ }
+}
 
-  const text = (rawVal || '').trim();
-  if (safeGeoTimer) clearTimeout(safeGeoTimer);
-  placesRequestSeq++; // любой новый ввод делает предыдущие запросы неактуальными
+export function updateDriverRadiusUI() {
+  const effectiveRadius = getEffectiveRadiusKm();
+  const valEl = document.getElementById('driver-radius-value');
+  const customInput = document.getElementById('driver-radius-custom');
+  if (valEl) valEl.textContent = `${effectiveRadius} км`;
+  if (customInput && document.activeElement !== customInput) customInput.value = effectiveRadius;
 
-  if (text.length < 3) {
-    sugBox.classList.remove('open');
-    sugBox.innerHTML = '';
-    statusEl.textContent = 'Введи минимум 3 буквы улицы (например: Старо..., Воло..., Героїв...)';
-    return;
-  }
+  [3, 5, 10, 15, 20].forEach(preset => {
+    const btn = document.getElementById(`rad-preset-${preset}`);
+    if (!btn) return;
+    btn.className = Number(effectiveRadius) === preset ? 'wh-btn wh-btn-map' : 'wh-btn wh-btn-edit';
+  });
+}
 
-  const coordMatch = text.match(/(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/);
-  if (coordMatch) {
-    selectGeoCandidate(parseFloat(coordMatch[1]), parseFloat(coordMatch[2]), text);
-    return;
-  }
-
-  safeGeoTimer = setTimeout(async () => {
-    const seq = placesRequestSeq;
-    try {
-      const response = await fetch('https://places.googleapis.com/v1/places:autocomplete', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Goog-Api-Key': CONFIG.GOOGLE_MAPS_KEY
-        },
-        body: JSON.stringify({
-          input: text,
-          includedRegionCodes: ['ua'],
-          languageCode: 'uk',
-          locationBias: { circle: { center: { latitude: 50.4501, longitude: 30.5234 }, radius: 40000.0 } }
-        })
+async function syncRadiusToSupabase(radiusKm) {
+  if (!state.currentUser) return;
+  const me = Number(state.currentUser.telegram_id);
+  const existing = state.driverLocations.find(d => Number(d.driver_id) === me);
+  try {
+    if (existing) {
+      await sbRest(`driver_locations?driver_id=eq.${me}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ nearby_radius_km: radiusKm })
       });
-      const data = await response.json();
-      if (seq !== placesRequestSeq) return; // уже введён другой текст
-
-      if (!response.ok || data.error) {
-        sugBox.classList.remove('open');
-        const errMsg = data.error ? data.error.message : `HTTP ${response.status}`;
-        setStatusHtml(statusEl, statusColor('#dc2626', `⚠️ Places (New): ${errMsg}`));
-        return;
-      }
-
-      const items = (data.suggestions || [])
-        .map(s => s.placePrediction)
-        .filter(Boolean)
-        .map(p => {
-          const fullText = p.text?.text || '';
-          const mainText = p.structuredFormat?.mainText?.text || fullText;
-          const secondaryText = stripCountry(p.structuredFormat?.secondaryText?.text || '');
-          const lower = fullText.toLowerCase();
-          const rank = lower.includes('київ,') || lower.includes('киев,') ? 0
-            : (lower.includes('київська') || lower.includes('киевская') ? 1 : 2);
-          return { placeId: p.placeId, fullText, mainText, secondaryText, rank };
-        })
-        .filter(item => item.placeId)
-        .sort((a, b) => a.rank - b.rank)
-        .slice(0, 6);
-
-      if (items.length === 0) {
-        sugBox.classList.remove('open');
-        return;
-      }
-
-      sugBox.style.cssText = 'background:#1e293b !important; border:1px solid #334155 !important; border-radius:10px; overflow:hidden; margin-top:6px;';
-      sugBox.innerHTML = items.map(item => `
-        <div class="geo-sug-item" data-act="pickPlace" data-place-id="${esc(item.placeId)}" data-label="${esc(stripCountry(item.fullText))}" style="background:#1e293b !important; padding:10px 12px; border-bottom:1px solid #334155; cursor:pointer;">
-          <div style="font-weight:600; font-size:14px; color:#ffffff !important;">${esc(item.mainText)}</div>
-          ${item.secondaryText ? `<div style="font-size:12px; color:#cbd5e1 !important; margin-top:2px;">${esc(item.secondaryText)}</div>` : ''}
-        </div>`).join('');
-      sugBox.classList.add('open');
-    } catch (err) {
-      if (seq !== placesRequestSeq) return;
-      sugBox.classList.remove('open');
-      setStatusHtml(statusEl, statusColor('#dc2626', `⚠️ Сетевая ошибка: ${err.message}`));
+      existing.nearby_radius_km = radiusKm;
+    } else {
+      const row = {
+        driver_id: me,
+        driver_name: state.currentUser.full_name,
+        lat: state.lastKnownCoords?.latitude ?? state.activeRouteStart?.lat ?? 50.4501,
+        lng: state.lastKnownCoords?.longitude ?? state.activeRouteStart?.lng ?? 30.5234,
+        speed: 0,
+        is_online: false,
+        nearby_radius_km: radiusKm,
+        updated_at: new Date().toISOString()
+      };
+      await sbRest('driver_locations?on_conflict=driver_id', {
+        method: 'POST',
+        headers: { 'Prefer': 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify([row])
+      });
+      state.driverLocations.push(row);
     }
-  }, 300);
+  } catch (err) {
+    console.warn('Не удалось синхронизировать радиус в БД:', err);
+  }
 }
 
-export async function pickKyivPrediction(placeId, fallbackLabel) {
-  const sugBox = document.getElementById('geo-suggestions');
-  const statusEl = document.getElementById('ord-coords-status');
-  sugBox.classList.remove('open');
-  statusEl.textContent = 'Определяю координаты...';
+export async function saveAndApplyDriverRadius(radiusKm) {
+  const num = parseFloat(radiusKm);
+  if (Number.isNaN(num) || num < 1 || num > 100) {
+    alert('Укажи радиус от 1 до 100 км.');
+    return;
+  }
+  const rounded = Math.round(num * 10) / 10;
+  state.nearbyRadiusKm = rounded;
+  saveRadiusLocally(rounded);
+
+  updateDriverRadiusUI();
+  await syncRadiusToSupabase(rounded);
+  refreshDriverPopupCallback?.();
+  haptic('select');
+}
+
+async function writeLocationToSupabase(lat, lng, speedMs = 0, reasonLabel = '') {
+  if (!state.currentUser || !canBroadcastLocation()) return;
+  const statusEl = document.getElementById('gps-status-text');
+  const speedKmh = speedMs > 0 ? Math.round(speedMs * 3.6) : 0;
+  const nowIso = new Date().toISOString();
+
+  // route_data пишем только если это наш собственный маршрут, иначе чужой маршрут уйдёт в нашу строку.
+  const routePayload = getOwnRoutePayload();
+
+  const record = {
+    driver_id: Number(state.currentUser.telegram_id),
+    driver_name: state.currentUser.full_name,
+    lat,
+    lng,
+    speed: speedKmh,
+    is_online: true,
+    nearby_radius_km: state.nearbyRadiusKm,
+    updated_at: nowIso,
+    ...(routePayload !== undefined ? { route_data: routePayload } : {})
+  };
 
   try {
-    const res = await fetch(`https://places.googleapis.com/v1/places/${encodeURIComponent(placeId)}?languageCode=uk`, {
-      headers: {
-        'X-Goog-Api-Key': CONFIG.GOOGLE_MAPS_KEY,
-        'X-Goog-FieldMask': 'location,formattedAddress'
-      }
+    await sbRest('driver_locations?on_conflict=driver_id', {
+      method: 'POST',
+      headers: { 'Prefer': 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify([record])
     });
-    const place = await res.json();
-    if (res.ok && place.location) {
-      selectGeoCandidate(
-        place.location.latitude,
-        place.location.longitude,
-        stripCountry(place.formattedAddress || fallbackLabel)
-      );
-      return;
-    }
-  } catch (e) {
-    console.warn('Place details fallback:', e);
-  }
 
-  document.getElementById('ord-address').value = fallbackLabel;
-  await geocodeClientAddress(true);
+    state.lastKnownCoords = { latitude: lat, longitude: lng };
+    state.lastSentTimestamp = Date.now();
+
+    const existing = state.driverLocations.find(d => Number(d.driver_id) === Number(record.driver_id));
+    if (existing) Object.assign(existing, record);
+    else state.driverLocations.push(record);
+
+    driversMapCallback?.();
+    renderAdminLiveMonitor();
+
+    if (statusEl) {
+      const time = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+      statusEl.textContent = `Точка обновлена в ${time}${reasonLabel ? ` (${reasonLabel})` : ''}`;
+    }
+  } catch (err) {
+    if (statusEl) statusEl.textContent = `Ошибка записи точки: ${err.message}`;
+  }
 }
 
-export function geocodeClientAddress(autoSelectFirst = false) {
-  return new Promise((resolve) => {
-    const rawAddr = document.getElementById('ord-address').value.trim();
-    const statusEl = document.getElementById('ord-coords-status');
-    const sugBox = document.getElementById('geo-suggestions');
-    const btn = document.getElementById('geo-btn');
+export async function pingDriverLocation(reasonLabel = '', fallbackCoords = null) {
+  if (!state.currentUser || !canBroadcastLocation()) return;
 
-    sugBox.classList.remove('open');
-    sugBox.innerHTML = '';
+  const statusEl = document.getElementById('gps-status-text');
+  if (statusEl) statusEl.textContent = 'Фиксирую точку...';
 
-    if (!rawAddr) {
-      setStatusHtml(statusEl, statusColor('#dc2626', 'Введи улицу и номер дома'));
-      return resolve(false);
-    }
+  const hasFallback = fallbackCoords && isValidLatLng(fallbackCoords.lat, fallbackCoords.lng);
 
-    const coordMatch = rawAddr.match(/(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/);
-    if (coordMatch) {
-      selectGeoCandidate(parseFloat(coordMatch[1]), parseFloat(coordMatch[2]), rawAddr);
-      return resolve(true);
-    }
+  if (!navigator.geolocation) {
+    if (hasFallback) await writeLocationToSupabase(fallbackCoords.lat, fallbackCoords.lng, 0, reasonLabel || 'точка');
+    else if (statusEl) statusEl.textContent = 'Геолокация недоступна на устройстве';
+    return;
+  }
 
-    if (!state.geocoder) {
-      setStatusHtml(statusEl, statusColor('#d97706', 'Карта ещё не загрузилась. Попробуй через секунду или укажи точку на карте.'));
-      return resolve(false);
-    }
-
-    btn.disabled = true;
-    btn.textContent = '⏳...';
-    statusEl.textContent = 'Поиск адреса в Google Картах...';
-
-    const lower = rawAddr.toLowerCase();
-    const hasCity = ['київ', 'киев', 'ірпінь', 'ирпень', 'буча', 'бровари', 'вишневе', 'бориспіль',
-      'софіївська', 'петропавлівська', 'гатне', 'боярка'].some(city => lower.includes(city));
-    const query = hasCity ? rawAddr : `Київ, ${rawAddr}`;
-
-    const kyivBounds = new google.maps.LatLngBounds(
-      new google.maps.LatLng(50.25, 30.20),
-      new google.maps.LatLng(50.65, 30.85)
-    );
-
-    state.geocoder.geocode({
-      address: query,
-      bounds: kyivBounds,
-      componentRestrictions: { country: 'UA' },
-      language: 'uk'
-    }, function (results, status) {
-      btn.disabled = false;
-      btn.textContent = '🔍 Найти';
-
-      if (status === 'OK' && results && results.length > 0) {
-        const parsed = results.slice(0, 5).map(r => ({
-          lat: r.geometry.location.lat(),
-          lng: r.geometry.location.lng(),
-          title: stripCountry(r.formatted_address)
-        }));
-
-        parsed.sort((a, b) => {
-          const isKyivA = a.title.toLowerCase().includes('київ') ? 0 : 1;
-          const isKyivB = b.title.toLowerCase().includes('київ') ? 0 : 1;
-          return isKyivA - isKyivB;
-        });
-
-        if (parsed.length === 1 || autoSelectFirst) {
-          selectGeoCandidate(parsed[0].lat, parsed[0].lng, parsed[0].title);
-          return resolve(true);
-        }
-
-        document.getElementById('ord-lat').value = parsed[0].lat.toFixed(6);
-        document.getElementById('ord-lng').value = parsed[0].lng.toFixed(6);
-        setStatusHtml(statusEl, '<span style="color:#059669;font-weight:600;">✅ Выбран 1-й вариант (или уточни ниже):</span>');
-        sugBox.style.cssText = 'background:#1e293b !important; border:1px solid #334155 !important; border-radius:10px; overflow:hidden; margin-top:6px;';
-        sugBox.innerHTML = parsed.map(item => `
-          <div class="geo-sug-item" data-act="pickGeo" data-lat="${esc(item.lat)}" data-lng="${esc(item.lng)}" data-label="${esc(item.title)}" style="background:#1e293b !important; padding:10px 12px; border-bottom:1px solid #334155; cursor:pointer; color:#ffffff !important; font-size:13px;">
-            <b>${esc(item.title)}</b>
-          </div>`).join('');
-        sugBox.classList.add('open');
-        return resolve(true);
+  navigator.geolocation.getCurrentPosition(
+    async (pos) => {
+      await writeLocationToSupabase(pos.coords.latitude, pos.coords.longitude, pos.coords.speed, reasonLabel);
+    },
+    async () => {
+      if (hasFallback) {
+        await writeLocationToSupabase(fallbackCoords.lat, fallbackCoords.lng, 0, reasonLabel || 'точка');
+      } else if (statusEl) {
+        const prevTime = state.lastSentTimestamp
+          ? new Date(state.lastSentTimestamp).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
+          : null;
+        statusEl.textContent = prevTime
+          ? `GPS не ответил • актуально на ${prevTime}`
+          : 'Не удалось получить GPS (проверь разрешение)';
       }
+    },
+    { enableHighAccuracy: true, maximumAge: 15000, timeout: 6000 }
+  );
+}
 
-      setStatusHtml(statusEl, statusColor('#d97706', '⚠️ Не найдено по тексту. Нажми 📍 рядом и укажи точку на карте.'));
-      return resolve(false);
-    });
-  });
+export function renderAdminLiveMonitor() {
+  const el = document.getElementById('admin-live-drivers');
+  if (!el) return;
+  const online = state.driverLocations.filter(isDriverOnline);
+  if (online.length === 0) {
+    el.innerHTML = '<div style="font-size:12px; color:#6b7280;">Сейчас нет водителей онлайн (отметка моложе 30 минут).</div>';
+    return;
+  }
+  el.innerHTML = online.map(d => {
+    const rad = d.nearby_radius_km || state.nearbyRadiusKm;
+    return `
+      <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 0; border-bottom:1px solid rgba(128,128,128,0.12);">
+        <div>
+          <div style="font-weight:600; font-size:13px;">🚚 ${esc(d.driver_name)}</div>
+          <div style="font-size:11px; color:#059669;">Отметка в ${esc(formatTime(d.updated_at))} • Радиус ${esc(rad)} км</div>
+        </div>
+        <button type="button" class="wh-btn wh-btn-map" data-act="focus" data-lat="${esc(d.lat)}" data-lng="${esc(d.lng)}">📍 На карте</button>
+      </div>`;
+  }).join('');
+}
+
+export async function loadDriverLocations() {
+  const data = await sbRest('driver_locations?select=*');
+  state.driverLocations = data || [];
+
+  const me = state.currentUser ? Number(state.currentUser.telegram_id) : null;
+  const ownRow = me !== null ? state.driverLocations.find(d => Number(d.driver_id) === me) : null;
+
+  if (ownRow && canBroadcastLocation()) {
+    const dbRad = parseFloat(ownRow.nearby_radius_km);
+    if (!Number.isNaN(dbRad) && dbRad >= 1 && dbRad <= 100) {
+      state.nearbyRadiusKm = dbRad;
+      saveRadiusLocally(dbRad);
+    }
+  }
+
+  updateDriverRadiusUI();
+  driversMapCallback?.();
+  renderAdminLiveMonitor();
+  hydrateSharedRouteFromDrivers();
 }
