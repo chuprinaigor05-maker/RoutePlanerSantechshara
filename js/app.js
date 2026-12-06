@@ -20,7 +20,8 @@ let activeRouteStart = null;
 let activeRouteStats = "";
 let activeRouteDate = null;
 let pickTarget = null;
-let nearbyRadiusKm = 10;
+const savedRadius = parseFloat(localStorage.getItem('driver_nearby_radius_km'));
+let nearbyRadiusKm = (!isNaN(savedRadius) && savedRadius >= 1 && savedRadius <= 100) ? savedRadius : 10;
 let activeChatPhoneForModal = "";
 let safeGeoTimer = null;
 
@@ -168,11 +169,17 @@ function applyRoleUI() {
     adminTab.style.display = currentUser.role === 'admin' ? 'flex' : 'none';
   }
 
+  const canBroadcast = currentUser.role === 'driver' || currentUser.role === 'admin';
   const gpsBar = document.getElementById('gps-broadcast-bar');
   if (gpsBar) {
-    const canBroadcast = currentUser.role === 'driver' || currentUser.role === 'admin';
     gpsBar.style.display = canBroadcast ? 'flex' : 'none';
   }
+
+  const radiusCard = document.getElementById('driver-radius-card');
+  if (radiusCard) {
+    radiusCard.style.display = canBroadcast ? 'block' : 'none';
+  }
+  updateDriverRadiusUI();
 
   const whFormToggle = document.getElementById('form-title');
   if (whFormToggle) {
@@ -451,7 +458,52 @@ function hydrateSharedRouteFromDrivers() {
   }
 }
 
-// --- 6. ПОПУТНЫЕ СКЛАДЫ ПО ПУТИ ВОДИТЕЛЯ ---
+// --- 6. ПОПУТНЫЕ СКЛАДЫ ПО ПУТИ ВОДИТЕЛЯ И НАСТРОЙКА РАДИУСА ---
+function updateDriverRadiusUI() {
+  const valEl = document.getElementById('driver-radius-value');
+  const customInput = document.getElementById('driver-radius-custom');
+  if (valEl) valEl.textContent = `${nearbyRadiusKm} км`;
+  if (customInput && document.activeElement !== customInput) {
+    customInput.value = nearbyRadiusKm;
+  }
+
+  [3, 5, 10, 15, 20].forEach(preset => {
+    const btn = document.getElementById(`rad-preset-${preset}`);
+    if (!btn) return;
+    btn.className = Number(nearbyRadiusKm) === preset ? 'wh-btn wh-btn-map' : 'wh-btn wh-btn-edit';
+  });
+}
+
+function saveAndApplyDriverRadius(radiusKm) {
+  const num = parseFloat(radiusKm);
+  if (isNaN(num) || num < 1 || num > 100) {
+    alert('Укажи радиус от 1 до 100 км.');
+    return;
+  }
+  nearbyRadiusKm = Math.round(num * 10) / 10;
+  try {
+    localStorage.setItem('driver_nearby_radius_km', String(nearbyRadiusKm));
+  } catch (e) {}
+
+  updateDriverRadiusUI();
+
+  const activeDriver = driverLocations.find(d => d.is_online);
+  if (activeDriver && gmap && sharedInfoWindow) {
+    sharedInfoWindow.setContent(buildDriverPopupHtml(activeDriver));
+  }
+  if (tg.HapticFeedback) tg.HapticFeedback.selectionChanged();
+}
+
+window.setDriverRadiusPreset = function(radiusKm) {
+  saveAndApplyDriverRadius(radiusKm);
+};
+
+window.applyCustomDriverRadius = function() {
+  const input = document.getElementById('driver-radius-custom');
+  if (!input) return;
+  saveAndApplyDriverRadius(input.value);
+};
+
 function getNextTargetForDriver(driverLat, driverLng) {
   const nextStep = builtRouteSteps.find(st => !st.done && st.type !== 'finish');
   if (nextStep) {
@@ -586,7 +638,7 @@ function buildDriverPopupHtml(driver) {
           </div>
         `;
       }).join('')
-    : `<div style="font-size:12px; color:#6b7280 !important; padding:8px 0;">В радиусе ${nearbyRadiusKm} км по пути складов нет. Попробуй переключить на 10 км.</div>`;
+    : `<div style="font-size:12px; color:#6b7280 !important; padding:8px 0;">В радиусе ${nearbyRadiusKm} км по пути складов нет. Увеличь радиус в настройках водителя.</div>`;
 
   return `
     <div style="color:#111827 !important; font-size:13px; width:265px; max-width:78vw;">
@@ -613,10 +665,7 @@ function buildDriverPopupHtml(driver) {
 }
 
 window.setDriverSearchRadius = function(driverId, radiusKm) {
-  nearbyRadiusKm = radiusKm;
-  const driver = driverLocations.find(d => Number(d.driver_id) === Number(driverId));
-  if (!driver || !sharedInfoWindow) return;
-  sharedInfoWindow.setContent(buildDriverPopupHtml(driver));
+  saveAndApplyDriverRadius(radiusKm);
 };
 
 window.createOrderFromEnRouteWarehouse = function(warehouseId) {
