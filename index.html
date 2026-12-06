@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+        <button type="button" class="btn btn-primary" id="add-order-submit-btn" onclick="window.addOrder()">Добавить заказ в базу</button><!DOCTYPE html>
 <html lang="ru">
 <head>
   <meta charset="UTF-8">
@@ -94,7 +94,10 @@
           <input type="text" id="ord-wh-filter" placeholder="Быстрый фильтр складов..." style="margin-bottom:6px; padding:7px 10px; font-size:13px;" oninput="window.renderOrderWarehouseChips()">
           <div class="wh-selector-grid" id="ord-wh-chips"></div>
         </div>
-
+        
+ <label style="display:flex; align-items:center; gap:8px; font-size:13px; margin:8px 0;">
+          <input type="checkbox" id="ord-urgent" style="width:auto;"> 🚨 Срочно: сообщить водителям в Telegram
+        </label>
         <button type="button" class="btn btn-primary" id="add-order-submit-btn" onclick="window.addOrder()">Добавить заказ в базу</button>
       </div>
 
