@@ -1,6 +1,10 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { CONFIG } from './config.js';
-import { localDateStr, normalizeUaPhone } from './utils.js';
+import { localDateStr, normalizeUaPhone, haversineDist } from './utils.js';
+
+// Совместимость: старые версии модулей импортируют эти имена из state.js.
+export { normalizeUaPhone, haversineDist };
+export const todayStr = localDateStr();
 
 // Если Telegram SDK не загрузился (блокировка, офлайн), не даём ему уронить весь модуль.
 const telegramStub = {
