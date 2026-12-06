@@ -1,26 +1,28 @@
 import {
-  state, tg, sbRest, canManageWarehouses, normalizeUaPhone, setupRealtimeSubscriptions
+  state, tg, sbRest, canManageWarehouses, canBroadcastLocation, setupRealtimeSubscriptions,
+  openExternalUrl, openTelegramChat, copyToClipboard, haptic
 } from './state.js';
+import { toNumber, isValidLatLng } from './utils.js';
 import {
   handleSafeAddressInput, pickKyivPrediction, selectGeoCandidate, geocodeClientAddress
 } from './geo.js';
 import {
-  registerRouteCallbacks, buildOptimalRoute, toggleStepDone
+  registerRouteCallbacks, buildOptimalRoute, toggleStepDone, renderRouteUI
 } from './route.js';
 import {
   registerGpsCallbacks, updateDriverRadiusUI, saveAndApplyDriverRadius,
   pingDriverLocation, loadDriverLocations
 } from './gps.js';
 import {
-  registerOrderCallbacks, setTaskMode, renderOrderWarehouseChips, toggleOrderWarehouse,
+  setTaskMode, renderOrderWarehouseChips, toggleOrderWarehouse,
   loadOrders, addOrder, toggleOrderDelivered, deleteOrder, clearAllOrders,
   openRequisitesModal, closeRequisitesModal, selectAndCopyRequisite
 } from './ui-orders.js';
 import {
   registerMapCallbacks, createGoogleMapInstance, renderDriversOnMap,
-  buildDriverPopupHtml, drawRouteOnMapAndList, clearRouteOverlays,
-  createOrderFromEnRouteWarehouse, toggleTraffic, toggleMapType,
-  startPickMode, cancelPickMode, focusPoint
+  drawRouteOnMapAndList, clearRouteOverlays, createOrderFromEnRouteWarehouse,
+  toggleTraffic, toggleMapType, startPickMode, cancelPickMode, focusPoint,
+  resetPickState, refreshOpenDriverPopup
 } from './ui-map.js';
 import {
   loadWarehouses, renderWarehousesList, saveWarehouse,
@@ -42,10 +44,11 @@ async function refreshAllSyncState() {
 }
 
 function switchTab(tab) {
+  if (state.pickTarget && tab !== 'map') resetPickState();
   document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
   document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-  document.getElementById(`screen-${tab}`).classList.add('active');
-  document.getElementById(`tab-${tab}`).classList.add('active');
+  document.getElementById(`screen-${tab}`)?.classList.add('active');
+  document.getElementById(`tab-${tab}`)?.classList.add('active');
   if (tab === 'map') {
     createGoogleMapInstance();
     if (state.gmap) {
@@ -55,8 +58,71 @@ function switchTab(tab) {
       }, 120);
     }
   }
-  refreshAllSyncState().catch(() => {});
+  refreshAllSyncState().catch(err => console.warn('Синхронизация не удалась:', err));
 }
+
+function openNavigator(lat, lng) {
+  pingDriverLocation('навигатор', { lat, lng });
+  openExternalUrl(`https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`);
+}
+
+async function copyWithFeedback(text, el) {
+  if (!text) return;
+  const ok = await copyToClipboard(text);
+  if (ok) haptic('success');
+  if (el) {
+    const orig = el.textContent;
+    el.textContent = ok ? '✅ Скопировано' : '⚠️ Не вышло';
+    setTimeout(() => { el.textContent = orig; }, 1500);
+  }
+}
+
+// ---------- Делегирование событий ----------
+// Все кнопки, которые строятся из данных, используют data-act вместо inline onclick.
+// Так данные из БД никогда не попадают в JavaScript-код страницы.
+const ACTIONS = {
+  openChat: (ds) => openTelegramChat(ds.phone),
+  openReq: (ds) => openRequisitesModal(ds.phone),
+  openNav: (ds) => {
+    const lat = toNumber(ds.lat);
+    const lng = toNumber(ds.lng);
+    if (isValidLatLng(lat, lng)) openNavigator(lat, lng);
+  },
+  openUrl: (ds) => { if (ds.url) openExternalUrl(ds.url); },
+  focus: (ds) => focusPoint(ds.lat, ds.lng),
+  copy: (ds, el) => copyWithFeedback(ds.text, el),
+  toggleStep: (ds) => toggleStepDone(Number(ds.idx)),
+  toggleOrder: (ds) => toggleOrderDelivered(Number(ds.id), ds.next === '1'),
+  deleteOrder: (ds) => deleteOrder(Number(ds.id)),
+  editWh: (ds) => editWarehouse(Number(ds.id)),
+  deleteWh: (ds) => deleteWarehouse(Number(ds.id)),
+  delReq: (ds) => deleteRequisite(Number(ds.id)),
+  pickReq: (ds) => selectAndCopyRequisite(Number(ds.idx)),
+  toggleWh: (ds) => toggleOrderWarehouse(Number(ds.id)),
+  pickGeo: (ds) => selectGeoCandidate(toNumber(ds.lat), toNumber(ds.lng), ds.label || ''),
+  pickPlace: (ds) => pickKyivPrediction(ds.placeId, ds.label || ''),
+  orderFromWh: (ds) => createOrderFromEnRouteWarehouse(Number(ds.id))
+};
+
+const CHANGE_ACTIONS = {
+  role: (ds, el) => changeUserRole(Number(ds.id), el.value)
+};
+
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-act]');
+  if (!el || el.disabled) return;
+  const fn = ACTIONS[el.dataset.act];
+  if (!fn) return;
+  e.preventDefault();
+  Promise.resolve(fn(el.dataset, el)).catch(err => alert('Ошибка: ' + err.message));
+});
+
+document.addEventListener('change', (e) => {
+  const el = e.target.closest('[data-change]');
+  if (!el) return;
+  const fn = CHANGE_ACTIONS[el.dataset.change];
+  if (fn) Promise.resolve(fn(el.dataset, el)).catch(err => alert('Ошибка: ' + err.message));
+});
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && state.currentUser) {
@@ -78,11 +144,7 @@ registerRouteCallbacks({
 
 registerGpsCallbacks({
   onRenderDriversOnMap: renderDriversOnMap,
-  onBuildDriverPopup: buildDriverPopupHtml
-});
-
-registerOrderCallbacks({
-  onClearMapOverlays: clearRouteOverlays
+  onRefreshDriverPopup: refreshOpenDriverPopup
 });
 
 registerMapCallbacks({
@@ -90,53 +152,14 @@ registerMapCallbacks({
   onToggleAddForm: toggleAddForm
 });
 
+// Функции, которые вызываются из HTML-разметки index.html
 window.switchTab = switchTab;
 window.initGoogleMap = () => createGoogleMapInstance();
 window.onDriverActionLocation = (reason, fallback) => pingDriverLocation(reason, fallback);
-
-window.openExternalUrl = function(url) {
-  if (tg && typeof tg.openLink === 'function') tg.openLink(url);
-  else window.open(url, '_blank');
-};
-
-window.openExternalNav = function(lat, lng) {
-  pingDriverLocation('навигатор', { lat, lng });
-  window.openExternalUrl(`https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`);
-};
-
-window.openTelegramChat = function(rawPhone) {
-  const normalized = normalizeUaPhone(rawPhone);
-  if (!normalized) {
-    alert('Номер телефона не указан');
-    return;
-  }
-  const tgUrl = `https://t.me/${normalized}`;
-  if (tg && typeof tg.openTelegramLink === 'function') tg.openTelegramLink(tgUrl);
-  else window.openExternalUrl(tgUrl);
-};
-
-window.copyText = function(text, btnEl) {
-  if (!text) return;
-  const done = () => {
-    if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
-    if (btnEl) {
-      const orig = btnEl.textContent;
-      btnEl.textContent = '✅ Скопировано';
-      setTimeout(() => { btnEl.textContent = orig; }, 1500);
-    }
-  };
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(text).then(done);
-  }
-};
-
-// Geo
 window.handleSafeAddressInput = handleSafeAddressInput;
 window.pickKyivPrediction = pickKyivPrediction;
 window.selectGeoCandidate = selectGeoCandidate;
 window.geocodeClientAddress = geocodeClientAddress;
-
-// Route & Point Ping
 window.buildOptimalRoute = buildOptimalRoute;
 window.toggleStepDone = toggleStepDone;
 window.pingDriverLocation = () => pingDriverLocation('вручную');
@@ -145,9 +168,6 @@ window.applyCustomDriverRadius = () => {
   const input = document.getElementById('driver-radius-custom');
   if (input) saveAndApplyDriverRadius(input.value);
 };
-window.setDriverSearchRadius = (driverId, km) => saveAndApplyDriverRadius(km);
-
-// Orders & Requisites modal
 window.setTaskMode = setTaskMode;
 window.renderOrderWarehouseChips = renderOrderWarehouseChips;
 window.toggleOrderWarehouse = toggleOrderWarehouse;
@@ -158,8 +178,6 @@ window.clearAllOrders = clearAllOrders;
 window.openRequisitesModal = openRequisitesModal;
 window.closeRequisitesModal = closeRequisitesModal;
 window.selectAndCopyRequisite = selectAndCopyRequisite;
-
-// Map
 window.createOrderFromEnRouteWarehouse = createOrderFromEnRouteWarehouse;
 window.toggleTraffic = toggleTraffic;
 window.toggleMapType = toggleMapType;
@@ -169,60 +187,72 @@ window.startPickMode = (target) => {
 };
 window.cancelPickMode = cancelPickMode;
 window.focusPoint = focusPoint;
-
-// Warehouses
 window.renderWarehousesList = renderWarehousesList;
 window.saveWarehouse = saveWarehouse;
 window.editWarehouse = editWarehouse;
 window.deleteWarehouse = deleteWarehouse;
 window.toggleAddForm = toggleAddForm;
 window.resetWhForm = resetWhForm;
-
-// Admin
 window.addUserManually = addUserManually;
 window.changeUserRole = changeUserRole;
 window.addRequisite = addRequisite;
 window.deleteRequisite = deleteRequisite;
+window.openExternalUrl = openExternalUrl;
+window.openTelegramChat = openTelegramChat;
 
 function applyRoleUI() {
   if (!state.currentUser) return;
   const roleNames = { admin: '👑 Админ', driver: '🚚 Водитель', manager: '💼 Менеджер' };
-  document.getElementById('db-status-badge').textContent = roleNames[state.currentUser.role] || state.currentUser.role;
+  const badge = document.getElementById('db-status-badge');
+  if (badge) badge.textContent = roleNames[state.currentUser.role] || state.currentUser.role;
 
   const adminTab = document.getElementById('tab-admin');
-  if (adminTab) {
-    adminTab.style.display = state.currentUser.role === 'admin' ? 'flex' : 'none';
-  }
+  if (adminTab) adminTab.style.display = canManageWarehouses() ? 'flex' : 'none';
 
-  const canBroadcast = state.currentUser.role === 'driver' || state.currentUser.role === 'admin';
+  const broadcast = canBroadcastLocation();
   const gpsBar = document.getElementById('gps-broadcast-bar');
-  if (gpsBar) gpsBar.style.display = canBroadcast ? 'flex' : 'none';
+  if (gpsBar) gpsBar.style.display = broadcast ? 'flex' : 'none';
 
   const radiusCard = document.getElementById('driver-radius-card');
-  if (radiusCard) radiusCard.style.display = canBroadcast ? 'block' : 'none';
+  if (radiusCard) radiusCard.style.display = broadcast ? 'block' : 'none';
   updateDriverRadiusUI();
 
-  const whFormToggle = document.getElementById('form-title');
-  if (whFormToggle) {
-    const whFormCard = whFormToggle.closest('.card');
-    if (whFormCard) whFormCard.style.display = canManageWarehouses() ? 'block' : 'none';
-  }
+  const whFormCard = document.getElementById('form-title')?.closest('.card');
+  if (whFormCard) whFormCard.style.display = canManageWarehouses() ? 'block' : 'none';
+
+  renderRouteUI();
+}
+
+function showFatal(message) {
+  const badge = document.getElementById('db-status-badge');
+  if (badge) badge.textContent = 'Нет доступа';
+  const listEl = document.getElementById('orders-list');
+  if (!listEl) return;
+  listEl.textContent = '';
+  const box = document.createElement('div');
+  box.style.cssText = 'padding:12px; background:#fef2f2; color:#dc2626; border:1px solid #fecaca; border-radius:8px; font-size:12px;';
+  box.textContent = message;
+  listEl.appendChild(box);
 }
 
 async function initAuthAndData() {
-  const tgUser = tg.initDataUnsafe?.user || { id: 999999999, first_name: 'Админ (Тест)', username: 'local_admin' };
-  const statusBadge = document.getElementById('db-status-badge');
+  // Без пользователя Telegram доступ закрыт. Раньше здесь подставлялся «тестовый админ»
+  // с фиксированным id — любой, кто открыл страницу в браузере, получал аккаунт в базе.
+  const tgUser = tg.initDataUnsafe?.user;
+  if (!tgUser || !tgUser.id) {
+    showFatal('Открой приложение через Telegram-бота. Вне Telegram доступ закрыт.');
+    return;
+  }
 
   try {
     const allUsers = await sbRest('app_users?select=*&order=created_at.asc');
     state.appUsers = allUsers || [];
-    let userRecord = state.appUsers.find(u => Number(u.telegram_id) === Number(tgUser.id));
+    let me = state.appUsers.find(u => Number(u.telegram_id) === Number(tgUser.id));
 
-    if (!userRecord) {
-      const isFirstUser = state.appUsers.length === 0;
-      const newRole = isFirstUser ? 'admin' : 'manager';
+    if (!me) {
+      // Первый пользователь в пустой базе становится админом. Остальные — менеджерами.
+      const role = state.appUsers.length === 0 ? 'admin' : 'manager';
       const fullName = [tgUser.first_name, tgUser.last_name].filter(Boolean).join(' ') || `User ${tgUser.id}`;
-
       const inserted = await sbRest('app_users', {
         method: 'POST',
         headers: { 'Prefer': 'return=representation' },
@@ -230,22 +260,23 @@ async function initAuthAndData() {
           telegram_id: tgUser.id,
           full_name: fullName,
           username: tgUser.username || '',
-          role: newRole
+          role
         }])
       });
-
-      userRecord = (inserted && inserted[0]) || { telegram_id: tgUser.id, full_name: fullName, role: newRole, is_active: true };
-      state.appUsers.push(userRecord);
+      me = (inserted && inserted[0]) || { telegram_id: tgUser.id, full_name: fullName, role, is_active: true };
+      state.appUsers.push(me);
     }
 
-    state.currentUser = userRecord;
-    applyRoleUI();
+    if (me.is_active === false) {
+      showFatal('Доступ отключён администратором.');
+      return;
+    }
 
+    state.currentUser = me;
+    applyRoleUI();
     await refreshAllSyncState();
 
-    if (state.currentUser.role === 'driver' || state.currentUser.role === 'admin') {
-      pingDriverLocation('открытие');
-    }
+    if (canBroadcastLocation()) pingDriverLocation('открытие');
 
     setupRealtimeSubscriptions({
       onOrders: loadOrders,
@@ -260,11 +291,9 @@ async function initAuthAndData() {
     });
   } catch (err) {
     console.error('Ошибка инициализации Supabase:', err);
-    if (statusBadge) statusBadge.textContent = 'Ошибка БД';
-    const listEl = document.getElementById('orders-list');
-    if (listEl) {
-      listEl.innerHTML = `<div style="padding:12px; background:#fef2f2; color:#dc2626; border:1px solid #fecaca; border-radius:8px; font-size:12px;"><b>Ошибка БД:</b> ${err.message}</div>`;
-    }
+    const badge = document.getElementById('db-status-badge');
+    if (badge) badge.textContent = 'Ошибка БД';
+    showFatal('Ошибка БД: ' + err.message);
   }
 }
 
