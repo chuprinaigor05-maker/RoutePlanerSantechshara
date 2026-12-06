@@ -245,7 +245,6 @@ export async function buildOptimalRoute() {
       });
     }
 
-    // Синхронизируем номера доставок в подписях складов с реальными номерами точек на карте
     const orderStepNumMap = new Map();
     steps.forEach((st, idx) => {
       if (st.type === 'client' && st.orderId) {
