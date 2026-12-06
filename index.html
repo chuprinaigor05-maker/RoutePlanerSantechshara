@@ -5,12 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>Маршрутизатор доставок v3.2</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script>window.initGoogleMap = window.initGoogleMap || function() {};</script>
   <link rel="stylesheet" href="./css/style.css">
 </head>
 <body>
 
   <div class="header">
-    <h1>🚚 Маршрутизатор v3.1</h1>
+    <h1>🚚 Маршрутизатор v3.2</h1>
     <div class="header-badges">
       <span class="badge badge-amber" id="db-status-badge">Загрузка...</span>
       <span class="badge badge-blue" id="orders-count">Задач: 0</span>
@@ -64,7 +65,7 @@
           <label>💼 Менеджер заказа</label>
           <select id="ord-manager-select"></select>
         </div>
-        
+
         <div class="input-group" id="client-address-group">
           <label>Адрес клиента (Киев или область)</label>
           <div class="coords-row">
@@ -280,7 +281,7 @@
     </button>
   </div>
 
-  <script type="module" src="./js/app.js?v=320"></script>
+  <script type="module" src="./js/app.js?v=325"></script>
   <script async defer src="https://maps.googleapis.com/maps/api/js?key=AIzaSyDD7_sEBPN1Lc3m6uGGIecmgvWyT-Io4fg&language=ru&region=UA&callback=initGoogleMap"></script>
 </body>
 </html>
