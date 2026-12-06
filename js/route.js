@@ -4,6 +4,7 @@ import {
   getManagerDisplayName
 } from './state.js';
 import { esc, toNumber, haversineDist, normalizeUaPhone, isValidLatLng } from './utils.js';
+import { notify } from './notify.js';
 
 let mapRedrawCallback = null;
 let clearMapOverlaysCallback = null;
@@ -432,6 +433,7 @@ export async function toggleStepDone(idx) {
     st.done = next;
     await syncRouteToCloud();
     haptic('light');
+    if (next && st.orderId) notify('step_done', st.orderId, myId());
     if (next) window.onDriverActionLocation?.('шаг выполнен', { lat: st.lat, lng: st.lng });
   } catch (err) {
     alert('Не удалось сохранить отметку: ' + err.message);
