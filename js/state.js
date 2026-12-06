@@ -42,6 +42,7 @@ export const state = {
   appUsers: [],
   warehouses: [],
   orders: [],
+  ordersLoaded: false,   // пока false, маршруты не фильтруются по задачам (список ещё не пришёл)
   requisites: [],
   driverLocations: [],
   selectedWhForOrder: new Set(),
