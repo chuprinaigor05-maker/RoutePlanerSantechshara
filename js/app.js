@@ -9,6 +9,7 @@ const supabase = createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_KEY);
 
 // Состояние приложения
 let currentUser = null;
+let appUsers = [];
 let warehouses = [];
 let orders = [];
 let requisites = [];
@@ -55,6 +56,12 @@ function canManageWarehouses() {
 
 function isPickupOnlyTask(orderObj) {
   return orderObj && (orderObj.address === PICKUP_MARKER || (orderObj.address && orderObj.address.startsWith('📦 Забор со склада')));
+}
+
+function getManagerDisplayName(managerId) {
+  if (!managerId) return '';
+  const found = appUsers.find(u => Number(u.telegram_id) === Number(managerId));
+  return found ? found.full_name : '';
 }
 
 // Нормализация украинского номера телефона в формат +380XXXXXXXXX для ссылки t.me/+380...
@@ -113,11 +120,12 @@ async function initAuthAndData() {
   const statusBadge = document.getElementById('db-status-badge');
 
   try {
-    const allUsers = await sbRest('app_users?select=*');
-    let userRecord = (allUsers || []).find(u => Number(u.telegram_id) === Number(tgUser.id));
+    const allUsers = await sbRest('app_users?select=*&order=created_at.asc');
+    appUsers = allUsers || [];
+    let userRecord = appUsers.find(u => Number(u.telegram_id) === Number(tgUser.id));
 
     if (!userRecord) {
-      const isFirstUser = !allUsers || allUsers.length === 0;
+      const isFirstUser = appUsers.length === 0;
       const newRole = isFirstUser ? 'admin' : 'manager';
       const fullName = [tgUser.first_name, tgUser.last_name].filter(Boolean).join(' ') || `User ${tgUser.id}`;
 
@@ -133,17 +141,18 @@ async function initAuthAndData() {
       });
 
       userRecord = (inserted && inserted[0]) || { telegram_id: tgUser.id, full_name: fullName, role: newRole, is_active: true };
+      appUsers.push(userRecord);
     }
 
     currentUser = userRecord;
     applyRoleUI();
 
     await Promise.all([
+      loadUsersList(),
       loadWarehouses(),
       loadOrders(),
       loadRequisites(),
-      loadDriverLocations(),
-      loadUsersList()
+      loadDriverLocations()
     ]);
 
     setupRealtimeSubscriptions();
@@ -190,6 +199,33 @@ function applyRoleUI() {
   }
 }
 
+function populateOrderManagerSelect() {
+  const sel = document.getElementById('ord-manager-select');
+  if (!sel) return;
+
+  const prevValue = sel.value;
+  const managersPool = appUsers.filter(u => u.role === 'manager' || u.role === 'admin');
+
+  const optionsHtml = [
+    `<option value="">— Не выбран —</option>`,
+    ...managersPool.map(u => {
+      const icon = u.role === 'admin' ? '👑' : '💼';
+      return `<option value="${u.telegram_id}">${icon} ${u.full_name}</option>`;
+    })
+  ].join('');
+
+  sel.innerHTML = optionsHtml;
+
+  if (prevValue && [...sel.options].some(o => o.value === prevValue)) {
+    sel.value = prevValue;
+  } else if (currentUser && (currentUser.role === 'manager' || currentUser.role === 'admin')) {
+    const selfId = String(currentUser.telegram_id);
+    if ([...sel.options].some(o => o.value === selfId)) {
+      sel.value = selfId;
+    }
+  }
+}
+
 // --- 2. REALTIME ПОДПИСКИ SUPABASE ---
 function setupRealtimeSubscriptions() {
   try {
@@ -199,7 +235,10 @@ function setupRealtimeSubscriptions() {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'warehouses' }, () => loadWarehouses())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'requisites' }, () => loadRequisites())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'driver_locations' }, () => loadDriverLocations())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'app_users' }, () => loadUsersList())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'app_users' }, async () => {
+        await loadUsersList();
+        await loadOrders();
+      })
       .subscribe();
   } catch (e) {
     console.warn('Realtime fallback:', e);
@@ -1118,10 +1157,15 @@ async function loadOrders() {
     const isDelivered = o.status === 'delivered';
     const normPhone = normalizeUaPhone(o.client_phone);
     const safePhone = normPhone.replace(/'/g, "\\'");
+    const managerName = getManagerDisplayName(o.manager_id);
 
     const titleText = isPickup
       ? `📦 Забор со склада (на завтра)${whObjects.length === 1 ? `: ${whObjects[0].name}` : ''}`
       : o.address;
+
+    const managerBadgeHtml = managerName
+      ? `<div style="font-size:11px; color:#2563eb; font-weight:600; margin-top:3px;">💼 Менеджер: ${managerName}</div>`
+      : '';
 
     const phoneActionsHtml = (!isPickup && normPhone)
       ? `
@@ -1141,6 +1185,7 @@ async function loadOrders() {
             <button type="button" class="wh-btn wh-btn-del" style="padding:4px 8px;" onclick="window.deleteOrder(${o.id})">✕</button>
           </div>
         </div>
+        ${managerBadgeHtml}
         ${o.note ? `<div style="font-size:12px; color:#6b7280; margin-top:3px;">💬 ${o.note}</div>` : ''}
         ${phoneActionsHtml}
         <div class="order-wh-tags">
@@ -1153,6 +1198,8 @@ async function loadOrders() {
 
 window.addOrder = async function() {
   const note = document.getElementById('ord-note').value.trim();
+  const managerRaw = document.getElementById('ord-manager-select')?.value || '';
+  const managerId = managerRaw ? parseInt(managerRaw, 10) : null;
 
   if (currentTaskMode === 'pickup') {
     if (selectedWhForOrder.size === 0) {
@@ -1174,6 +1221,7 @@ window.addOrder = async function() {
         note: note || 'Забор товара на другой день',
         warehouse_ids: Array.from(selectedWhForOrder),
         status: 'new',
+        manager_id: managerId,
         created_by: currentUser?.telegram_id || null
       }])
     });
@@ -1222,6 +1270,7 @@ window.addOrder = async function() {
       note,
       warehouse_ids: Array.from(selectedWhForOrder),
       status: 'new',
+      manager_id: managerId,
       created_by: currentUser?.telegram_id || null
     }])
   });
@@ -1271,10 +1320,13 @@ window.clearAllOrders = async function() {
 // --- 10. ПАНЕЛЬ АДМИНИСТРАТОРА ---
 async function loadUsersList() {
   const users = await sbRest('app_users?select=*&order=created_at.asc');
+  appUsers = users || [];
+  populateOrderManagerSelect();
+
   const listEl = document.getElementById('admin-users-list');
   if (!listEl) return;
 
-  listEl.innerHTML = (users || []).map(u => `
+  listEl.innerHTML = appUsers.map(u => `
     <div class="user-item">
       <div style="display:flex; justify-content:space-between; align-items:center;">
         <div>
@@ -1321,6 +1373,7 @@ window.changeUserRole = async function(tgId, newRole) {
     body: JSON.stringify({ role: newRole })
   });
   if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+  await loadUsersList();
 };
 
 function renderAdminLiveMonitor() {
@@ -1727,6 +1780,7 @@ window.buildOptimalRoute = async function() {
           subtitle: `Назначение: ${deliveryLabels.join(', ')}`,
           note: wh.note,
           phone: wh.phone,
+          managerName: '',
           lat: wh.lat,
           lng: wh.lng,
           done: false
@@ -1746,6 +1800,7 @@ window.buildOptimalRoute = async function() {
           subtitle: ord.note || 'Отдать заказ клиенту',
           note: '',
           phone: ord.client_phone || '',
+          managerName: getManagerDisplayName(ord.manager_id),
           lat: ord.lat,
           lng: ord.lng,
           done: false
@@ -1762,6 +1817,7 @@ window.buildOptimalRoute = async function() {
         subtitle: `Завершение маршрута (${endPoint.lat}, ${endPoint.lng})`,
         note: '',
         phone: '',
+        managerName: '',
         lat: endPoint.lat,
         lng: endPoint.lng,
         done: false
@@ -1785,7 +1841,8 @@ window.buildOptimalRoute = async function() {
           .filter(o => (o.warehouse_ids || []).map(Number).includes(Number(st.warehouseId)))
           .map(o => {
             if (isPickupOnlyTask(o)) {
-              return `📦 На завтра (${o.note || 'в машину'})`;
+              const mgr = getManagerDisplayName(o.manager_id);
+              return `📦 На завтра (${o.note || 'в машину'}${mgr ? ` • ${mgr}` : ''})`;
             }
             const realPointNum = orderStepNumMap.get(Number(o.id));
             const shortAddr = (o.address || '').split(',')[0];
@@ -1864,6 +1921,7 @@ async function drawRouteOnMapAndList(startPos, steps, fitMap = true) {
         clearHighlightOverlays();
         const normPhone = normalizeUaPhone(st.phone);
         const safePhone = normPhone.replace(/'/g, "\\'");
+        const mgrBlock = st.managerName ? `<div style="margin-top:3px; color:#2563eb !important; font-weight:600; font-size:12px;">💼 Менеджер: ${st.managerName}</div>` : '';
         const extraNote = st.note ? `<div style="margin-top:4px; color:#b45309 !important; font-weight:600;">🔑 ${st.note}</div>` : '';
         const phoneBlock = normPhone
           ? `<div style="margin-top:4px; color:#111827 !important;">📞 <b style="color:#111827 !important;">${normPhone}</b> <button type="button" onclick="window.openTelegramChat('${safePhone}')" style="margin-left:4px; padding:2px 6px; border:none; border-radius:5px; background:#0ea5e9; color:#fff !important; font-size:11px; cursor:pointer;">✈️ Чат</button></div>`
@@ -1871,6 +1929,7 @@ async function drawRouteOnMapAndList(startPos, steps, fitMap = true) {
         sharedInfoWindow.setContent(`
           <div style="color:#111827 !important; font-size:13px; max-width:240px; line-height:1.35;">
             <div style="font-weight:700; color:#111827 !important;">${idx + 1}. ${st.title}</div>
+            ${mgrBlock}
             <div style="color:#374151 !important; margin-top:3px;">${st.subtitle}</div>
             ${extraNote}
             ${phoneBlock}
@@ -1953,6 +2012,10 @@ function renderRouteStepsList() {
     const normPhone = normalizeUaPhone(st.phone);
     const safePhone = normPhone.replace(/'/g, "\\'");
 
+    const managerRow = st.managerName
+      ? `<div style="font-size:11px; color:#2563eb; font-weight:600; margin-top:2px;">💼 Менеджер: ${st.managerName}</div>`
+      : '';
+
     const contactRow = normPhone
       ? `
         <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:5px;">
@@ -1967,6 +2030,7 @@ function renderRouteStepsList() {
         <div class="step-num ${badgeClass}" style="${badgeStyle}">${isFinish ? '🏁' : idx + 1}</div>
         <div class="step-body">
           <div class="step-title">${icon} ${st.title}</div>
+          ${managerRow}
           <div class="step-sub">${st.subtitle}</div>
           ${st.note ? `<div class="wh-note-badge" style="margin-top:4px;">🔑 ${st.note}</div>` : ''}
           ${contactRow}
