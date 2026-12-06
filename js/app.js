@@ -31,6 +31,16 @@ import {
   loadRequisites, addRequisite, deleteRequisite
 } from './ui-admin.js';
 
+async function refreshAllSyncState() {
+  await Promise.all([
+    loadUsersList(),
+    loadWarehouses(),
+    loadOrders(),
+    loadRequisites(),
+    loadDriverLocations()
+  ]);
+}
+
 function switchTab(tab) {
   document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
   document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
@@ -45,7 +55,21 @@ function switchTab(tab) {
       }, 120);
     }
   }
+  refreshAllSyncState().catch(() => {});
 }
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && state.currentUser) {
+    refreshAllSyncState().catch(() => {});
+  }
+});
+
+setInterval(() => {
+  if (document.visibilityState === 'visible' && state.currentUser) {
+    loadDriverLocations().catch(() => {});
+    loadOrders().catch(() => {});
+  }
+}, 20000);
 
 registerRouteCallbacks({
   onRedrawMap: drawRouteOnMapAndList,
@@ -217,13 +241,7 @@ async function initAuthAndData() {
     state.currentUser = userRecord;
     applyRoleUI();
 
-    await Promise.all([
-      loadUsersList(),
-      loadWarehouses(),
-      loadOrders(),
-      loadRequisites(),
-      loadDriverLocations()
-    ]);
+    await refreshAllSyncState();
 
     if (state.currentUser.role === 'driver' || state.currentUser.role === 'admin') {
       pingDriverLocation('открытие');
@@ -237,7 +255,8 @@ async function initAuthAndData() {
       onUsers: async () => {
         await loadUsersList();
         await loadOrders();
-      }
+      },
+      onFallbackPoll: refreshAllSyncState
     });
   } catch (err) {
     console.error('Ошибка инициализации Supabase:', err);
