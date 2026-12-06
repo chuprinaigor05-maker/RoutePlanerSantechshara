@@ -1,5 +1,5 @@
-import { state, sbRest, haptic, canManageWarehouses, normalizeUaPhone } from './state.js';
-import { esc, toNumber, isValidLatLng } from './utils.js';
+import { state, sbRest, haptic, canManageWarehouses } from './state.js';
+import { esc, toNumber, isValidLatLng, normalizeUaPhone } from './utils.js';
 import { renderWarehousesOnMap } from './ui-map.js';
 import { renderOrderWarehouseChips } from './ui-orders.js';
 import { CONFIG } from './config.js';
