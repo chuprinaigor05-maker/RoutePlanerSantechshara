@@ -208,7 +208,6 @@ function applyRoleUI() {
   if (radiusCard) radiusCard.style.display = isDriverOrAdmin ? 'block' : 'none';
   updateDriverRadiusUI();
 
-  // Скрываем водительский планировщик маршрута и массовую очистку для менеджера
   const buildRouteBlock = document.getElementById('build-route-block');
   if (buildRouteBlock && !isDriverOrAdmin) {
     buildRouteBlock.style.display = 'none';
