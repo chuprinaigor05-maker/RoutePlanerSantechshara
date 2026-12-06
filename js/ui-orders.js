@@ -105,6 +105,7 @@ export function toggleOrderWarehouse(whId) {
 export async function loadOrders() {
   const data = await sbRest('orders?select=*&order=created_at.asc');
   state.orders = data || [];
+  state.ordersLoaded = true;
   // Если в маршруте остались задачи, которых уже нет (удалены на другом устройстве) — убираем их.
   if (pruneRouteToOrders()) await commitRouteChange().catch(() => {});
   renderOrdersList();
