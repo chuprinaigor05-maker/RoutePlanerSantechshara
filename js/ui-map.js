@@ -1,4 +1,4 @@
-import { state, tg, haversineDist, normalizeUaPhone } from './state.js';
+import { state, tg, haversineDist, normalizeUaPhone, getEffectiveRadiusKm } from './state.js';
 import { renderRouteStepsList, findEnRouteWarehouses } from './route.js';
 import { setTaskMode, renderOrderWarehouseChips } from './ui-orders.js';
 
@@ -165,10 +165,11 @@ function drawDriverRadiusAndHighlights(driver, radiusKm, matchedWarehouses, next
 }
 
 export function buildDriverPopupHtml(driver) {
+  const effectiveRadius = getEffectiveRadiusKm();
   const updatedTime = new Date(driver.updated_at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  const { list, nextTarget } = findEnRouteWarehouses(driver.lat, driver.lng, state.nearbyRadiusKm);
+  const { list, nextTarget } = findEnRouteWarehouses(driver.lat, driver.lng, effectiveRadius);
 
-  drawDriverRadiusAndHighlights(driver, state.nearbyRadiusKm, list, nextTarget);
+  drawDriverRadiusAndHighlights(driver, effectiveRadius, list, nextTarget);
 
   const targetBlock = nextTarget
     ? `<div style="font-size:11px; color:#059669 !important; background:#10b98115; padding:4px 7px; border-radius:6px; margin-top:5px;">🎯 Следующая точка: <b style="color:#059669 !important;">${nextTarget.title}</b></div>`
@@ -189,7 +190,7 @@ export function buildDriverPopupHtml(driver) {
           </div>
         `;
       }).join('')
-    : `<div style="font-size:12px; color:#6b7280 !important; padding:8px 0;">В радиусе ${state.nearbyRadiusKm} км по пути складов нет. Увеличь радиус в настройках водителя.</div>`;
+    : `<div style="font-size:12px; color:#6b7280 !important; padding:8px 0;">В радиусе ${effectiveRadius} км по пути складов нет.</div>`;
 
   return `
     <div style="color:#111827 !important; font-size:13px; width:265px; max-width:78vw;">
@@ -202,7 +203,7 @@ export function buildDriverPopupHtml(driver) {
 
       <div style="display:flex; justify-content:space-between; align-items:center; margin-top:8px; padding-top:6px; border-top:1px solid #e5e7eb;">
         <span style="font-size:11px; font-weight:700; color:#374151 !important;">Склады по пути (${list.length}):</span>
-        <span style="font-size:11px; font-weight:700; color:#2563eb !important;">радиус ${state.nearbyRadiusKm} км</span>
+        <span style="font-size:11px; font-weight:700; color:#2563eb !important;">радиус ${effectiveRadius} км</span>
       </div>
 
       <div style="max-height:175px; overflow-y:auto; margin-top:4px;">
