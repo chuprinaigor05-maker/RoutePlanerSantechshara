@@ -31,6 +31,19 @@ function hasTodayRoute(d) {
   );
 }
 
+/**
+ * Шаги маршрута водителя, которые ещё актуальны.
+ * Шаги, чьих задач уже нет (удалены в базе или на другом устройстве), не показываем —
+ * даже если маршрут чужой и сам не был пересохранён.
+ */
+function liveRouteSteps(driver) {
+  if (!hasTodayRoute(driver)) return [];
+  const steps = driver.route_data.steps;
+  if (!state.ordersLoaded) return steps;
+  const active = new Set(state.orders.map(o => Number(o.id)));
+  return steps.filter(st => !st.orderId || active.has(Number(st.orderId)));
+}
+
 function buildRoutePayload() {
   if (!state.builtRouteSteps.length) return null;
   return {
@@ -113,7 +126,7 @@ export function hydrateSharedRouteFromDrivers() {
   if (state.routeBusy) return;
 
   const me = myId();
-  const withRoute = state.driverLocations.filter(hasTodayRoute);
+  const withRoute = state.driverLocations.filter(d => liveRouteSteps(d).length > 0);
   const source = withRoute.find(d => Number(d.driver_id) === me) || withRoute[0] || null;
 
   if (!source) {
@@ -122,14 +135,15 @@ export function hydrateSharedRouteFromDrivers() {
   }
 
   const rd = source.route_data;
+  const steps = liveRouteSteps(source);
   const key = JSON.stringify([
     source.driver_id, rd.date,
-    rd.steps.map(s => [s.type, s.lat, s.lng, Boolean(s.done), s.orderId ?? null])
+    steps.map(s => [s.type, s.lat, s.lng, Boolean(s.done), s.orderId ?? null])
   ]);
   if (key === state.lastRouteKey) return; // ничего не изменилось — не перерисовываем карту
 
   state.lastRouteKey = key;
-  state.builtRouteSteps = rd.steps.map(s => ({ ...s }));
+  state.builtRouteSteps = steps.map(s => ({ ...s }));
   state.activeRouteStart = rd.start || CONFIG.DEFAULT_START;
   state.activeRouteStats = rd.stats || '';
   state.activeRouteDate = rd.date;
@@ -428,14 +442,9 @@ export async function toggleStepDone(idx) {
   if (state.activeRouteStart) mapRedrawCallback?.(state.activeRouteStart, state.builtRouteSteps, false);
 }
 
-/** Шаги маршрута водителя (только сегодняшние). */
-export function driverRouteSteps(driver) {
-  return hasTodayRoute(driver) ? driver.route_data.steps : [];
-}
-
 /** Следующая точка для конкретного водителя — по его собственному маршруту, а не по маршруту этого устройства. */
 export function getNextTargetForDriver(driver) {
-  const next = driverRouteSteps(driver).find(
+  const next = liveRouteSteps(driver).find(
     st => !st.done && st.type !== 'finish' && isValidLatLng(st.lat, st.lng)
   );
   if (next) return { lat: next.lat, lng: next.lng, title: next.title };
