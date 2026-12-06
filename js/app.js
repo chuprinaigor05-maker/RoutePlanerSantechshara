@@ -1,5 +1,9 @@
 import { CONFIG } from './config.js';
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+import {
+  PICKUP_MARKER, haversineDist, isPickupOnlyTask, normalizeUaPhone,
+  escapeHtml, isDriverStale, findOrphanOrders, splitIntoLinkedChunks
+} from './routing.js';
 
 const tg = window.Telegram.WebApp;
 tg.ready();
@@ -26,8 +30,6 @@ let nearbyRadiusKm = (!isNaN(savedRadius) && savedRadius >= 1 && savedRadius <= 
 let activeChatPhoneForModal = "";
 let safeGeoTimer = null;
 
-const PICKUP_MARKER = '__WAREHOUSE_PICKUP__';
-
 // Трекинг геопозиции водителя
 let isGpsTracking = false;
 let gpsWatchId = null;
@@ -52,33 +54,6 @@ const todayStr = new Date().toISOString().split('T')[0];
 
 function canManageWarehouses() {
   return currentUser && currentUser.role === 'admin';
-}
-
-function isPickupOnlyTask(orderObj) {
-  return orderObj && (orderObj.address === PICKUP_MARKER || (orderObj.address && orderObj.address.startsWith('📦 Забор со склада')));
-}
-
-function getManagerDisplayName(managerId) {
-  if (!managerId) return '';
-  const found = appUsers.find(u => Number(u.telegram_id) === Number(managerId));
-  return found ? found.full_name : '';
-}
-
-// Нормализация украинского номера телефона в формат +380XXXXXXXXX для ссылки t.me/+380...
-function normalizeUaPhone(rawPhone) {
-  if (!rawPhone) return '';
-  const digits = String(rawPhone).replace(/\D/g, '');
-  if (!digits) return '';
-  if (digits.length === 10 && digits.startsWith('0')) {
-    return '+38' + digits;
-  }
-  if (digits.length === 12 && digits.startsWith('380')) {
-    return '+' + digits;
-  }
-  if (digits.length === 9) {
-    return '+380' + digits;
-  }
-  return '+' + digits;
 }
 
 window.openTelegramChat = function(rawPhone) {
@@ -210,7 +185,7 @@ function populateOrderManagerSelect() {
     `<option value="">— Не выбран —</option>`,
     ...managersPool.map(u => {
       const icon = u.role === 'admin' ? '👑' : '💼';
-      return `<option value="${u.telegram_id}">${icon} ${u.full_name}</option>`;
+      return `<option value="${u.telegram_id}">${icon} ${escapeHtml(u.full_name)}</option>`;
     })
   ].join('');
 
@@ -266,10 +241,10 @@ function renderAdminRequisites() {
   listEl.innerHTML = requisites.map(r => `
     <div style="padding:8px 10px; border:1px solid rgba(128,128,128,0.2); border-radius:10px; margin-bottom:8px;">
       <div style="display:flex; justify-content:space-between; align-items:center;">
-        <b style="font-size:13px;">💳 ${r.fop_name}</b>
+        <b style="font-size:13px;">💳 ${escapeHtml(r.fop_name)}</b>
         <button type="button" class="wh-btn wh-btn-del" style="padding:3px 7px;" onclick="window.deleteRequisite(${r.id})">🗑️</button>
       </div>
-      <pre style="margin:6px 0 0; font-family:inherit; font-size:11px; color:#4b5563; white-space:pre-wrap;">${r.details}</pre>
+      <pre style="margin:6px 0 0; font-family:inherit; font-size:11px; color:#4b5563; white-space:pre-wrap;">${escapeHtml(r.details)}</pre>
     </div>
   `).join('');
 }
@@ -320,8 +295,8 @@ window.openRequisitesModal = function(clientPhone = '') {
 
     listEl.innerHTML = requisites.map(r => `
       <div onclick="window.selectAndCopyRequisite(${r.id})" style="padding:10px 12px; border:1px solid #d1d5db; border-radius:12px; margin-bottom:8px; cursor:pointer; background:rgba(37,99,235,0.04);">
-        <div style="font-weight:700; font-size:14px; color:#2563eb; margin-bottom:4px;">💳 ${r.fop_name}</div>
-        <pre style="margin:0; font-family:inherit; font-size:12px; white-space:pre-wrap; line-height:1.35;">${r.details}</pre>
+        <div style="font-weight:700; font-size:14px; color:#2563eb; margin-bottom:4px;">💳 ${escapeHtml(r.fop_name)}</div>
+        <pre style="margin:0; font-family:inherit; font-size:12px; white-space:pre-wrap; line-height:1.35;">${escapeHtml(r.details)}</pre>
       </div>
     `).join('');
   }
@@ -659,7 +634,7 @@ function buildDriverPopupHtml(driver) {
   drawDriverRadiusAndHighlights(driver, nearbyRadiusKm, list, nextTarget);
 
   const targetBlock = nextTarget
-    ? `<div style="font-size:11px; color:#059669 !important; background:#10b98115; padding:4px 7px; border-radius:6px; margin-top:5px;">🎯 Следующая точка: <b style="color:#059669 !important;">${nextTarget.title}</b></div>`
+    ? `<div style="font-size:11px; color:#059669 !important; background:#10b98115; padding:4px 7px; border-radius:6px; margin-top:5px;">🎯 Следующая точка: <b style="color:#059669 !important;">${escapeHtml(nextTarget.title)}</b></div>`
     : `<div style="font-size:11px; color:#6b7280 !important; margin-top:4px;">Активных точек маршрута пока нет — показаны все базы рядом</div>`;
 
   const listHtml = list.length > 0
@@ -670,7 +645,7 @@ function buildDriverPopupHtml(driver) {
         return `
           <div style="padding:6px 0; border-bottom:1px solid #e5e7eb; display:flex; justify-content:space-between; align-items:center; gap:6px;">
             <div style="flex:1; min-width:0;">
-              <div style="font-weight:600; font-size:12px; color:#111827 !important; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">🏭 ${w.name}</div>
+              <div style="font-weight:600; font-size:12px; color:#111827 !important; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">🏭 ${escapeHtml(w.name)}</div>
               <div style="font-size:11px; color:#4b5563 !important;">${w.distFromDriver.toFixed(1)} км • <span style="color:#d97706 !important; font-weight:600;">${detourText}</span></div>
             </div>
             <button type="button" onclick="window.createOrderFromEnRouteWarehouse(${w.id})" style="padding:4px 7px; border:none; border-radius:6px; background:#2563eb; color:#fff !important; font-size:11px; font-weight:600; cursor:pointer; white-space:nowrap;">+ Заказ</button>
@@ -682,7 +657,7 @@ function buildDriverPopupHtml(driver) {
   return `
     <div style="color:#111827 !important; font-size:13px; width:265px; max-width:78vw;">
       <div style="display:flex; justify-content:space-between; align-items:center;">
-        <b style="color:#111827 !important;">🚚 ${driver.driver_name}</b>
+        <b style="color:#111827 !important;">🚚 ${escapeHtml(driver.driver_name)}</b>
         <span style="font-size:11px; color:#059669 !important; font-weight:600;">${driver.speed || 0} км/ч</span>
       </div>
       <div style="font-size:11px; color:#6b7280 !important;">Обновлено в ${updatedTime}</div>
@@ -907,7 +882,7 @@ function renderDriversOnMap() {
   gDriverMarkers = [];
 
   driverLocations.forEach(d => {
-    if (!d.is_online) return;
+    if (!d.is_online || isDriverStale(d)) return;
     const marker = new google.maps.Marker({
       position: { lat: d.lat, lng: d.lng },
       map: gmap,
@@ -958,9 +933,9 @@ function renderWarehousesOnMap() {
     const safeWhPhone = normalizeUaPhone(w.phone).replace(/'/g, "\\'");
     const popupHtml = `
       <div style="color:#111827 !important; font-size:13px; max-width:235px; line-height:1.35;">
-        <div style="font-weight:700; color:#111827 !important;">🏭 ${w.name}</div>
-        ${w.note ? `<div style="color:#b45309 !important; font-weight:600; margin-top:3px;">🔑 ${w.note}</div>` : ''}
-        ${w.phone ? `<div style="margin-top:4px; color:#111827 !important;">📞 <span style="user-select:all;-webkit-user-select:all;font-weight:600;color:#111827 !important;">${w.phone}</span> ${safeWhPhone ? `<button type="button" onclick="window.openTelegramChat('${safeWhPhone}')" style="margin-left:4px;padding:2px 6px;border:none;border-radius:5px;background:#0ea5e9;color:#fff !important;font-size:11px;cursor:pointer;">✈️</button>` : ''}</div>` : ''}
+        <div style="font-weight:700; color:#111827 !important;">🏭 ${escapeHtml(w.name)}</div>
+        ${w.note ? `<div style="color:#b45309 !important; font-weight:600; margin-top:3px;">🔑 ${escapeHtml(w.note)}</div>` : ''}
+        ${w.phone ? `<div style="margin-top:4px; color:#111827 !important;">📞 <span style="user-select:all;-webkit-user-select:all;font-weight:600;color:#111827 !important;">${escapeHtml(w.phone)}</span> ${safeWhPhone ? `<button type="button" onclick="window.openTelegramChat('${safeWhPhone}')" style="margin-left:4px;padding:2px 6px;border:none;border-radius:5px;background:#0ea5e9;color:#fff !important;font-size:11px;cursor:pointer;">✈️</button>` : ''}</div>` : ''}
         <button type="button" onclick="window.openExternalNav(${w.lat}, ${w.lng})" style="margin-top:7px;padding:5px 9px;border:none;border-radius:6px;background:#2563eb;color:#fff !important;font-size:12px;font-weight:600;cursor:pointer;">🧭 Поехать</button>
       </div>
     `;
@@ -1007,12 +982,12 @@ window.renderWarehousesList = function() {
     return `
       <div class="wh-item">
         <div class="wh-header">
-          <div class="wh-name">🏭 ${w.name}</div>
+          <div class="wh-name">🏭 ${escapeHtml(w.name)}</div>
         </div>
-        ${w.note ? `<div class="wh-note-badge">🔑 ${w.note}</div>` : ''}
+        ${w.note ? `<div class="wh-note-badge">🔑 ${escapeHtml(w.note)}</div>` : ''}
         ${w.phone ? `
           <div class="wh-phone-row">
-            <span class="wh-phone-text">📞 ${w.phone}</span>
+            <span class="wh-phone-text">📞 ${escapeHtml(w.phone)}</span>
             <button type="button" class="wh-copy-btn" onclick="window.copyText('${safePhone}', this)">📋 Копировать</button>
           </div>
         ` : ''}
@@ -1152,7 +1127,7 @@ async function loadOrders() {
       .map(whId => warehouses.find(w => Number(w.id) === Number(whId)))
       .filter(Boolean);
 
-    const whTags = whObjects.map(wh => `<span class="order-wh-tag">🏭 ${wh.name}</span>`).join('');
+    const whTags = whObjects.map(wh => `<span class="order-wh-tag">🏭 ${escapeHtml(wh.name)}</span>`).join('');
     const isPickup = isPickupOnlyTask(o);
     const isDelivered = o.status === 'delivered';
     const normPhone = normalizeUaPhone(o.client_phone);
@@ -1160,11 +1135,11 @@ async function loadOrders() {
     const managerName = getManagerDisplayName(o.manager_id);
 
     const titleText = isPickup
-      ? `📦 Забор со склада (на завтра)${whObjects.length === 1 ? `: ${whObjects[0].name}` : ''}`
+      ? `📦 Забор со склада (на завтра)${whObjects.length === 1 ? `: ${escapeHtml(whObjects[0].name)}` : ''}`
       : o.address;
 
     const managerBadgeHtml = managerName
-      ? `<div style="font-size:11px; color:#2563eb; font-weight:600; margin-top:3px;">💼 Менеджер: ${managerName}</div>`
+      ? `<div style="font-size:11px; color:#2563eb; font-weight:600; margin-top:3px;">💼 Менеджер: ${escapeHtml(managerName)}</div>`
       : '';
 
     const phoneActionsHtml = (!isPickup && normPhone)
@@ -1179,14 +1154,14 @@ async function loadOrders() {
     return `
       <div class="order-item ${isDelivered ? 'delivered' : ''}">
         <div class="order-top">
-          <div class="order-title">${idx + 1}. ${titleText}</div>
+          <div class="order-title">${idx + 1}. ${escapeHtml(titleText)}</div>
           <div style="display:flex; gap:4px;">
             <button type="button" class="wh-btn ${isDelivered ? 'wh-btn-edit' : 'wh-btn-map'}" style="padding:4px 8px;" onclick="window.toggleOrderDelivered(${o.id}, '${o.status}')">${isDelivered ? '↩️' : '✅'}</button>
             <button type="button" class="wh-btn wh-btn-del" style="padding:4px 8px;" onclick="window.deleteOrder(${o.id})">✕</button>
           </div>
         </div>
         ${managerBadgeHtml}
-        ${o.note ? `<div style="font-size:12px; color:#6b7280; margin-top:3px;">💬 ${o.note}</div>` : ''}
+        ${o.note ? `<div style="font-size:12px; color:#6b7280; margin-top:3px;">💬 ${escapeHtml(o.note)}</div>` : ''}
         ${phoneActionsHtml}
         <div class="order-wh-tags">
           ${whTags || '<span class="order-wh-tag ready">✅ Товар уже в машине</span>'}
@@ -1330,8 +1305,8 @@ async function loadUsersList() {
     <div class="user-item">
       <div style="display:flex; justify-content:space-between; align-items:center;">
         <div>
-          <div style="font-weight:600; font-size:14px;">${u.full_name}</div>
-          <div style="font-size:11px; color:#6b7280;">ID: ${u.telegram_id} ${u.username ? `(@${u.username})` : ''}</div>
+          <div style="font-weight:600; font-size:14px;">${escapeHtml(u.full_name)}</div>
+          <div style="font-size:11px; color:#6b7280;">ID: ${u.telegram_id} ${u.username ? `(@${escapeHtml(u.username)})` : ''}</div>
         </div>
         <select style="width:auto; padding:5px 8px; font-size:12px;" onchange="window.changeUserRole(${u.telegram_id}, this.value)">
           <option value="admin" ${u.role === 'admin' ? 'selected' : ''}>👑 Админ</option>
@@ -1379,7 +1354,7 @@ window.changeUserRole = async function(tgId, newRole) {
 function renderAdminLiveMonitor() {
   const el = document.getElementById('admin-live-drivers');
   if (!el) return;
-  const activeDrivers = driverLocations.filter(d => d.is_online);
+  const activeDrivers = driverLocations.filter(d => d.is_online && !isDriverStale(d));
   if (activeDrivers.length === 0) {
     el.innerHTML = '<div style="font-size:12px; color:#6b7280;">Сейчас ни один водитель не транслирует геопозицию.</div>';
     return;
@@ -1389,7 +1364,7 @@ function renderAdminLiveMonitor() {
     return `
       <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 0; border-bottom:1px solid rgba(128,128,128,0.12);">
         <div>
-          <div style="font-weight:600; font-size:13px;">🚚 ${d.driver_name}</div>
+          <div style="font-weight:600; font-size:13px;">🚚 ${escapeHtml(d.driver_name)}</div>
           <div style="font-size:11px; color:#059669;">Онлайн (${time}) • ${d.speed || 0} км/ч</div>
         </div>
         <button type="button" class="wh-btn wh-btn-map" onclick="window.focusPoint(${d.lat}, ${d.lng})">📍 На карте</button>
@@ -1599,7 +1574,7 @@ window.geocodeClientAddress = function(autoSelectFirst = false) {
           sugBox.style.cssText = 'background:#1e293b !important; border:1px solid #334155 !important; border-radius:10px; overflow:hidden; margin-top:6px;';
           sugBox.innerHTML = parsed.map(item => {
             const safeTitle = item.title.replace(/'/g, "\\'");
-            return `<div class="geo-sug-item" style="background:#1e293b !important; padding:10px 12px; border-bottom:1px solid #334155; cursor:pointer; color:#ffffff !important; font-size:13px;" onclick="window.selectGeoCandidate(${item.lat}, ${item.lng}, '${safeTitle}')"><b>${item.title}</b></div>`;
+            return `<div class="geo-sug-item" style="background:#1e293b !important; padding:10px 12px; border-bottom:1px solid #334155; cursor:pointer; color:#ffffff !important; font-size:13px;" onclick="window.selectGeoCandidate(${item.lat}, ${item.lng}, '${safeTitle}')"><b>${escapeHtml(item.title)}</b></div>`;
           }).join('');
           sugBox.classList.add('open');
           return resolve(true);
@@ -1625,7 +1600,7 @@ window.renderOrderWarehouseChips = function() {
 
   container.innerHTML = filtered.map(w => {
     const isSel = selectedWhForOrder.has(Number(w.id));
-    return `<div class="wh-chip ${isSel ? 'selected' : ''}" onclick="window.toggleOrderWarehouse(${w.id})">${isSel ? '✓ ' : ''}${w.name}</div>`;
+    return `<div class="wh-chip ${isSel ? 'selected' : ''}" onclick="window.toggleOrderWarehouse(${w.id})">${isSel ? '✓ ' : ''}${escapeHtml(w.name)}</div>`;
   }).join('');
 };
 
@@ -1636,16 +1611,6 @@ window.toggleOrderWarehouse = function(whId) {
   if (tg.HapticFeedback) tg.HapticFeedback.selectionChanged();
   window.renderOrderWarehouseChips();
 };
-
-function haversineDist(lat1, lng1, lat2, lng2) {
-  const R = 6371;
-  const dLat = (lat2 - lat1) * Math.PI / 180;
-  const dLng = (lng2 - lng1) * Math.PI / 180;
-  const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-            Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
-            Math.sin(dLng / 2) * Math.sin(dLng / 2);
-  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-}
 
 function getStartCoordinates() {
   return new Promise((resolve) => {
@@ -1697,9 +1662,17 @@ window.buildOptimalRoute = async function() {
 
     const visitedWhIds = new Set();
 
+    // Заказы со складами, которых уже нет в базе, в маршрут не попадут: показываем их явно
+    const orphanIds = new Set(findOrphanOrders(activeTasks, warehouses).map(o => o.id));
+    if (orphanIds.size > 0) {
+      const names = activeTasks.filter(o => orphanIds.has(o.id)).map(o => o.address || 'задача').join('\n• ');
+      alert(`Не могу построить маршрут: у заказов ниже склад удалён из базы. Пересохрани задачу с другим складом или удали её:\n• ${names}`);
+      return;
+    }
+
     const pendingOrders = activeTasks
       .map((o, i) => ({ ...o, orderNum: i + 1 }))
-      .filter(o => !isPickupOnlyTask(o));
+      .filter(o => !isPickupOnlyTask(o) && !orphanIds.has(o.id));
 
     const pickupTasksByWh = new Map();
     activeTasks.forEach(o => {
@@ -1921,16 +1894,16 @@ async function drawRouteOnMapAndList(startPos, steps, fitMap = true) {
         clearHighlightOverlays();
         const normPhone = normalizeUaPhone(st.phone);
         const safePhone = normPhone.replace(/'/g, "\\'");
-        const mgrBlock = st.managerName ? `<div style="margin-top:3px; color:#2563eb !important; font-weight:600; font-size:12px;">💼 Менеджер: ${st.managerName}</div>` : '';
-        const extraNote = st.note ? `<div style="margin-top:4px; color:#b45309 !important; font-weight:600;">🔑 ${st.note}</div>` : '';
+        const mgrBlock = st.managerName ? `<div style="margin-top:3px; color:#2563eb !important; font-weight:600; font-size:12px;">💼 Менеджер: ${escapeHtml(st.managerName)}</div>` : '';
+        const extraNote = st.note ? `<div style="margin-top:4px; color:#b45309 !important; font-weight:600;">🔑 ${escapeHtml(st.note)}</div>` : '';
         const phoneBlock = normPhone
           ? `<div style="margin-top:4px; color:#111827 !important;">📞 <b style="color:#111827 !important;">${normPhone}</b> <button type="button" onclick="window.openTelegramChat('${safePhone}')" style="margin-left:4px; padding:2px 6px; border:none; border-radius:5px; background:#0ea5e9; color:#fff !important; font-size:11px; cursor:pointer;">✈️ Чат</button></div>`
           : '';
         sharedInfoWindow.setContent(`
           <div style="color:#111827 !important; font-size:13px; max-width:240px; line-height:1.35;">
-            <div style="font-weight:700; color:#111827 !important;">${idx + 1}. ${st.title}</div>
+            <div style="font-weight:700; color:#111827 !important;">${idx + 1}. ${escapeHtml(st.title)}</div>
             ${mgrBlock}
-            <div style="color:#374151 !important; margin-top:3px;">${st.subtitle}</div>
+            <div style="color:#374151 !important; margin-top:3px;">${escapeHtml(st.subtitle)}</div>
             ${extraNote}
             ${phoneBlock}
             <button type="button" onclick="window.openExternalNav(${st.lat}, ${st.lng})" style="margin-top:7px; padding:5px 9px; border:none; border-radius:6px; background:#2563eb; color:#fff !important; font-size:12px; font-weight:600; cursor:pointer;">🧭 В навигатор</button>
@@ -2013,7 +1986,7 @@ function renderRouteStepsList() {
     const safePhone = normPhone.replace(/'/g, "\\'");
 
     const managerRow = st.managerName
-      ? `<div style="font-size:11px; color:#2563eb; font-weight:600; margin-top:2px;">💼 Менеджер: ${st.managerName}</div>`
+      ? `<div style="font-size:11px; color:#2563eb; font-weight:600; margin-top:2px;">💼 Менеджер: ${escapeHtml(st.managerName)}</div>`
       : '';
 
     const contactRow = normPhone
@@ -2029,10 +2002,10 @@ function renderRouteStepsList() {
       <div class="route-step ${st.done ? 'done' : ''}">
         <div class="step-num ${badgeClass}" style="${badgeStyle}">${isFinish ? '🏁' : idx + 1}</div>
         <div class="step-body">
-          <div class="step-title">${icon} ${st.title}</div>
+          <div class="step-title">${icon} ${escapeHtml(st.title)}</div>
           ${managerRow}
-          <div class="step-sub">${st.subtitle}</div>
-          ${st.note ? `<div class="wh-note-badge" style="margin-top:4px;">🔑 ${st.note}</div>` : ''}
+          <div class="step-sub">${escapeHtml(st.subtitle)}</div>
+          ${st.note ? `<div class="wh-note-badge" style="margin-top:4px;">🔑 ${escapeHtml(st.note)}</div>` : ''}
           ${contactRow}
           <div class="step-actions">
             <button type="button" class="wh-btn wh-btn-nav" onclick="window.openExternalNav(${st.lat}, ${st.lng})">🧭 В навигатор</button>
@@ -2045,10 +2018,7 @@ function renderRouteStepsList() {
 
   const gmapsContainer = document.getElementById('gmaps-links-container');
   const chunkSize = 9;
-  const chunks = [];
-  for (let i = 0; i < builtRouteSteps.length; i += chunkSize) {
-    chunks.push(builtRouteSteps.slice(i, i + chunkSize));
-  }
+  const chunks = splitIntoLinkedChunks(builtRouteSteps, chunkSize);
 
   gmapsContainer.innerHTML = chunks.map((chunk, cIdx) => {
     const dest = chunk[chunk.length - 1];
@@ -2070,7 +2040,7 @@ function populateStartSelect() {
   sel.innerHTML = `
     <option value="gps">📡 Моя текущая геопозиция (GPS)</option>
     <option value="obolonsky">🏠 ${CONFIG.DEFAULT_START.label}</option>
-    ${warehouses.map(w => `<option value="wh_${w.id}">🏭 Старт со склада: ${w.name}</option>`).join('')}
+    ${warehouses.map(w => `<option value="wh_${w.id}">🏭 Старт со склада: ${escapeHtml(w.name)}</option>`).join('')}
   `;
   if ([...sel.options].some(o => o.value === currentVal)) sel.value = currentVal;
 }
