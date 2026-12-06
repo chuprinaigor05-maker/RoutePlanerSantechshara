@@ -1,8 +1,9 @@
 import { CONFIG } from './config.js';
 import {
-  state, tg, todayStr, sbRest, haversineDist,
-  isPickupOnlyTask, getManagerDisplayName, normalizeUaPhone
+  state, sbRest, getToday, haptic, canManageRoute, isPickupOnlyTask,
+  getManagerDisplayName
 } from './state.js';
+import { esc, toNumber, haversineDist, normalizeUaPhone, isValidLatLng } from './utils.js';
 
 let mapRedrawCallback = null;
 let clearMapOverlaysCallback = null;
@@ -12,98 +13,182 @@ export function registerRouteCallbacks({ onRedrawMap, onClearOverlays }) {
   clearMapOverlaysCallback = onClearOverlays;
 }
 
+const myId = () => Number(state.currentUser?.telegram_id);
+const setText = (id, text) => {
+  const el = document.getElementById(id);
+  if (el) el.textContent = text;
+};
+
+/** Маршрут, который показан и принадлежит текущему пользователю (его можно менять и сохранять). */
+export function isOwnRoute() {
+  return state.builtRouteSteps.length > 0 && Number(state.routeOwnerId) === myId();
+}
+
+function hasTodayRoute(d) {
+  return Boolean(
+    d && d.route_data && d.route_data.date === getToday() &&
+    Array.isArray(d.route_data.steps) && d.route_data.steps.length > 0
+  );
+}
+
+function buildRoutePayload() {
+  if (!state.builtRouteSteps.length) return null;
+  return {
+    date: getToday(),
+    start: state.activeRouteStart,
+    steps: state.builtRouteSteps,
+    stats: state.activeRouteStats,
+    updatedAt: new Date().toISOString()
+  };
+}
+
+/** Значение route_data для записи своей точки. undefined — поле не трогать. */
+export function getOwnRoutePayload() {
+  if (!isOwnRoute()) return undefined;
+  return buildRoutePayload();
+}
+
+/** Сохраняет маршрут в свою строку driver_locations. Чужой маршрут никогда не переписывается. */
 export async function syncRouteToCloud() {
   if (!state.currentUser) return;
-  const routePayload = state.builtRouteSteps.length > 0
-    ? {
-        date: todayStr,
-        start: state.activeRouteStart,
-        steps: state.builtRouteSteps,
-        stats: state.activeRouteStats,
-        updatedAt: new Date().toISOString()
-      }
-    : null;
+  const me = myId();
+  if (state.routeOwnerId !== null && Number(state.routeOwnerId) !== me) return;
 
-  try {
-    const existing = state.driverLocations.find(d => Number(d.driver_id) === Number(state.currentUser.telegram_id));
-    if (existing) {
-      await sbRest(`driver_locations?driver_id=eq.${state.currentUser.telegram_id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ route_data: routePayload })
-      });
-    } else if (state.activeRouteStart) {
-      await sbRest('driver_locations?on_conflict=driver_id', {
-        method: 'POST',
-        headers: { 'Prefer': 'resolution=merge-duplicates,return=minimal' },
-        body: JSON.stringify([{
-          driver_id: state.currentUser.telegram_id,
-          driver_name: state.currentUser.full_name,
-          lat: state.lastKnownCoords ? state.lastKnownCoords.latitude : state.activeRouteStart.lat,
-          lng: state.lastKnownCoords ? state.lastKnownCoords.longitude : state.activeRouteStart.lng,
-          speed: 0,
-          is_online: state.isGpsTracking,
-          route_data: routePayload,
-          updated_at: new Date().toISOString()
-        }])
-      });
-    }
-  } catch (err) {
-    console.warn('Не удалось синхронизировать маршрут:', err);
+  const payload = buildRoutePayload();
+  const existing = state.driverLocations.find(d => Number(d.driver_id) === me);
+
+  if (existing) {
+    await sbRest(`driver_locations?driver_id=eq.${me}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ route_data: payload })
+    });
+    existing.route_data = payload;
+  } else if (payload) {
+    const row = {
+      driver_id: me,
+      driver_name: state.currentUser.full_name,
+      lat: state.lastKnownCoords?.latitude ?? state.activeRouteStart?.lat ?? CONFIG.DEFAULT_START.lat,
+      lng: state.lastKnownCoords?.longitude ?? state.activeRouteStart?.lng ?? CONFIG.DEFAULT_START.lng,
+      speed: 0,
+      is_online: false,
+      route_data: payload,
+      updated_at: new Date().toISOString()
+    };
+    await sbRest('driver_locations?on_conflict=driver_id', {
+      method: 'POST',
+      headers: { 'Prefer': 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify([row])
+    });
+    state.driverLocations.push(row);
   }
 }
 
+/** Сбрасывает локальный маршрут (без записи в БД). */
+export function resetLocalRoute() {
+  state.builtRouteSteps = [];
+  state.activeRouteStart = null;
+  state.activeRouteStats = '';
+  state.activeRouteDate = null;
+  state.routeOwnerId = null;
+  state.lastRouteKey = null;
+  clearMapOverlaysCallback?.();
+  renderRouteUI();
+}
+
+/** Сбрасывает маршрут у всех водителей в БД и локально (для «Очистить всё»). */
+export async function clearAllRoutes() {
+  await sbRest('driver_locations?route_data=not.is.null', {
+    method: 'PATCH',
+    body: JSON.stringify({ route_data: null })
+  });
+  state.driverLocations.forEach(d => { d.route_data = null; });
+  resetLocalRoute();
+}
+
+/**
+ * Подтягивает маршрут из driver_locations.
+ * Приоритет — свой маршрут; чужой показываем только для просмотра.
+ */
 export function hydrateSharedRouteFromDrivers() {
-  const canSeeRouteControls = window.canManageRoute ? window.canManageRoute() : true;
-  const driverWithRoute = state.driverLocations.find(
-    d => d.route_data && d.route_data.date === todayStr && Array.isArray(d.route_data.steps) && d.route_data.steps.length > 0
+  if (state.routeBusy) return;
+
+  const me = myId();
+  const withRoute = state.driverLocations.filter(hasTodayRoute);
+  const source = withRoute.find(d => Number(d.driver_id) === me) || withRoute[0] || null;
+
+  if (!source) {
+    if (state.builtRouteSteps.length || state.routeOwnerId !== null) resetLocalRoute();
+    return;
+  }
+
+  const rd = source.route_data;
+  const key = JSON.stringify([
+    source.driver_id, rd.date,
+    rd.steps.map(s => [s.type, s.lat, s.lng, Boolean(s.done), s.orderId ?? null])
+  ]);
+  if (key === state.lastRouteKey) return; // ничего не изменилось — не перерисовываем карту
+
+  state.lastRouteKey = key;
+  state.builtRouteSteps = rd.steps.map(s => ({ ...s }));
+  state.activeRouteStart = rd.start || CONFIG.DEFAULT_START;
+  state.activeRouteStats = rd.stats || '';
+  state.activeRouteDate = rd.date;
+  state.routeOwnerId = Number(source.driver_id);
+
+  renderRouteUI();
+  mapRedrawCallback?.(state.activeRouteStart, state.builtRouteSteps, false);
+}
+
+/** Удаляет из маршрута шаги, чьи заказы больше не существуют. Возвращает true, если что-то удалено. */
+export function pruneRouteToOrders() {
+  if (!isOwnRoute()) return false;
+  const active = new Set(state.orders.map(o => Number(o.id)));
+  const before = state.builtRouteSteps.length;
+  state.builtRouteSteps = state.builtRouteSteps.filter(
+    st => !st.orderId || active.has(Number(st.orderId))
   );
+  return state.builtRouteSteps.length !== before;
+}
 
-  if (driverWithRoute) {
-    const rd = driverWithRoute.route_data;
-    state.builtRouteSteps = rd.steps;
-    state.activeRouteStart = rd.start || CONFIG.DEFAULT_START;
-    state.activeRouteStats = rd.stats || '';
-    state.activeRouteDate = rd.date;
+/** Сохраняет изменённый свой маршрут и обновляет экран и карту. */
+export async function commitRouteChange({ fit = false } = {}) {
+  await syncRouteToCloud();
+  renderRouteUI();
+  if (state.activeRouteStart && state.builtRouteSteps.length) {
+    mapRedrawCallback?.(state.activeRouteStart, state.builtRouteSteps, fit);
+  }
+}
 
-    if (canSeeRouteControls) {
-      if (state.activeRouteStats) {
-        document.getElementById('route-stats-inline').textContent = state.activeRouteStats;
-        document.getElementById('map-route-stats').textContent = state.activeRouteStats;
-      }
-      document.getElementById('route-summary-bar').classList.add('active');
-      document.getElementById('route-result-container').style.display = 'block';
-      renderRouteStepsList();
-    } else {
-      document.getElementById('route-summary-bar').classList.remove('active');
-      document.getElementById('route-result-container').style.display = 'none';
-    }
-    mapRedrawCallback?.(state.activeRouteStart, state.builtRouteSteps, false);
-  } else if (state.activeRouteDate === todayStr) {
-    state.builtRouteSteps = [];
-    state.activeRouteStart = null;
-    state.activeRouteStats = '';
-    clearMapOverlaysCallback?.();
-    document.getElementById('route-result-container').style.display = 'none';
-    document.getElementById('route-summary-bar').classList.remove('active');
+/** Показывает или скрывает блок маршрута в зависимости от роли и наличия шагов. */
+export function renderRouteUI() {
+  const has = state.builtRouteSteps.length > 0;
+  const visible = has && canManageRoute();
+  document.getElementById('route-summary-bar')?.classList.toggle('active', visible);
+  const container = document.getElementById('route-result-container');
+  if (container) container.style.display = visible ? 'block' : 'none';
+  if (visible) {
+    setText('route-stats-inline', state.activeRouteStats);
+    setText('map-route-stats', state.activeRouteStats);
+    renderRouteStepsList();
   }
 }
 
 function getStartCoordinates() {
   return new Promise((resolve) => {
-    const val = document.getElementById('start-point-select').value;
+    const val = document.getElementById('start-point-select')?.value || 'default';
     if (val.startsWith('wh_')) {
-      const id = parseInt(val.replace('wh_', ''), 10);
+      const id = parseInt(val.slice(3), 10);
       const wh = state.warehouses.find(w => Number(w.id) === id);
       if (wh) return resolve({ lat: wh.lat, lng: wh.lng, label: wh.name });
     }
     if (val === 'gps' && navigator.geolocation) {
       navigator.geolocation.getCurrentPosition(
         (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude, label: 'Текущая позиция' }),
-        () => resolve(CONFIG.DEFAULT_START),
+        () => resolve({ ...CONFIG.DEFAULT_START }),
         { timeout: 4000 }
       );
     } else {
-      resolve(CONFIG.DEFAULT_START);
+      resolve({ ...CONFIG.DEFAULT_START });
     }
   });
 }
@@ -116,85 +201,94 @@ function getSelectedEndPoint() {
 }
 
 export async function buildOptimalRoute() {
+  if (!canManageRoute()) {
+    alert('Строить маршрут может водитель или администратор.');
+    return;
+  }
   const activeTasks = state.orders.filter(o => o.status !== 'delivered');
   if (activeTasks.length === 0) {
     alert('Нет активных задач на сегодня.');
     return;
   }
+
   const btn = document.getElementById('build-btn');
   btn.disabled = true;
   btn.textContent = '⏳ Считаю маршрут...';
+  state.routeBusy = true;
 
   try {
     const startPos = await getStartCoordinates();
     const endPoint = getSelectedEndPoint();
 
-    const requiredWarehouseIds = new Set();
-    activeTasks.forEach(o => (o.warehouse_ids || []).forEach(id => requiredWarehouseIds.add(Number(id))));
+    // Склады, которых уже нет в базе, не учитываем (иначе заказы «зависают» и молча пропадают).
+    const knownWh = new Map(state.warehouses.map(w => [Number(w.id), w]));
+    const usableWhIds = (o) => (o.warehouse_ids || []).map(Number).filter(id => knownWh.has(id));
+    const missingWhCount = activeTasks.filter(
+      o => (o.warehouse_ids || []).some(id => !knownWh.has(Number(id)))
+    ).length;
 
-    const pendingWarehouses = Array.from(requiredWarehouseIds)
-      .map(id => state.warehouses.find(w => Number(w.id) === id))
-      .filter(Boolean);
+    const requiredWhIds = new Set();
+    activeTasks.forEach(o => usableWhIds(o).forEach(id => requiredWhIds.add(id)));
+    const pendingWarehouses = [...requiredWhIds].map(id => knownWh.get(id));
 
-    const visitedWhIds = new Set();
-    const pendingOrders = activeTasks
-      .map((o, i) => ({ ...o, orderNum: i + 1 }))
-      .filter(o => !isPickupOnlyTask(o));
-
+    const skipped = [];
+    const pendingOrders = [];
     const pickupTasksByWh = new Map();
-    activeTasks.forEach(o => {
+
+    activeTasks.forEach((o, i) => {
       if (isPickupOnlyTask(o)) {
-        (o.warehouse_ids || []).forEach(whId => {
-          const numWh = Number(whId);
-          if (!pickupTasksByWh.has(numWh)) pickupTasksByWh.set(numWh, []);
-          pickupTasksByWh.get(numWh).push(o);
+        const whIds = usableWhIds(o);
+        if (whIds.length === 0) { skipped.push(o); return; }
+        whIds.forEach(id => {
+          if (!pickupTasksByWh.has(id)) pickupTasksByWh.set(id, []);
+          pickupTasksByWh.get(id).push(o);
         });
+      } else if (!isValidLatLng(o.lat, o.lng)) {
+        skipped.push(o);
+      } else {
+        pendingOrders.push({ ...o, orderNum: i + 1 });
       }
     });
 
+    const visitedWhIds = new Set();
+    const steps = [];
     let curLat = startPos.lat;
     let curLng = startPos.lng;
-    const steps = [];
+    const finishBias = endPoint ? 0.28 : 0;
+
+    const scoreOf = (lat, lng) => {
+      const d = haversineDist(curLat, curLng, lat, lng);
+      const toFinish = endPoint ? haversineDist(lat, lng, endPoint.lat, endPoint.lng) : 0;
+      return d - toFinish * finishBias;
+    };
 
     while (pendingWarehouses.length > 0 || pendingOrders.length > 0) {
       const readyOrders = pendingOrders.filter(o =>
-        (o.warehouse_ids || []).every(whId => visitedWhIds.has(Number(whId)))
+        usableWhIds(o).every(id => visitedWhIds.has(id))
       );
 
-      let bestCandidate = null;
+      let best = null;
       let bestScore = Infinity;
-      const finishBias = endPoint ? 0.28 : 0;
 
       pendingWarehouses.forEach((wh, idx) => {
-        const d = haversineDist(curLat, curLng, wh.lat, wh.lng);
-        const distToFinish = endPoint ? haversineDist(wh.lat, wh.lng, endPoint.lat, endPoint.lng) : 0;
-        const score = d - distToFinish * finishBias;
-        if (score < bestScore) {
-          bestScore = score;
-          bestCandidate = { type: 'warehouse', item: wh, idx };
-        }
+        const s = scoreOf(wh.lat, wh.lng);
+        if (s < bestScore) { bestScore = s; best = { type: 'warehouse', item: wh, idx }; }
       });
-
       readyOrders.forEach((ord) => {
-        const d = haversineDist(curLat, curLng, ord.lat, ord.lng);
-        const distToFinish = endPoint ? haversineDist(ord.lat, ord.lng, endPoint.lat, endPoint.lng) : 0;
-        const score = d - distToFinish * finishBias;
-        if (score < bestScore) {
-          bestScore = score;
-          bestCandidate = { type: 'client', item: ord };
-        }
+        const s = scoreOf(ord.lat, ord.lng);
+        if (s < bestScore) { bestScore = s; best = { type: 'client', item: ord }; }
       });
 
-      if (!bestCandidate) break;
+      if (!best) break;
 
-      if (bestCandidate.type === 'warehouse') {
-        const wh = bestCandidate.item;
+      if (best.type === 'warehouse') {
+        const wh = best.item;
         const whNumId = Number(wh.id);
         visitedWhIds.add(whNumId);
-        pendingWarehouses.splice(bestCandidate.idx, 1);
+        pendingWarehouses.splice(best.idx, 1);
 
         const linkedPickupTasks = pickupTasksByWh.get(whNumId) || [];
-        const totalLinked = activeTasks.filter(o => (o.warehouse_ids || []).map(Number).includes(whNumId)).length;
+        const totalLinked = activeTasks.filter(o => usableWhIds(o).includes(whNumId)).length;
         const singlePickupOrderId = (linkedPickupTasks.length === 1 && totalLinked === 1)
           ? linkedPickupTasks[0].id
           : null;
@@ -205,8 +299,8 @@ export async function buildOptimalRoute() {
           orderId: singlePickupOrderId,
           title: `Забрать товар: ${wh.name}`,
           subtitle: '',
-          note: wh.note,
-          phone: wh.phone,
+          note: wh.note || '',
+          phone: wh.phone || '',
           managerName: '',
           lat: wh.lat,
           lng: wh.lng,
@@ -215,9 +309,8 @@ export async function buildOptimalRoute() {
         curLat = wh.lat;
         curLng = wh.lng;
       } else {
-        const ord = bestCandidate.item;
-        const pIdx = pendingOrders.findIndex(x => x.id === ord.id);
-        if (pIdx !== -1) pendingOrders.splice(pIdx, 1);
+        const ord = best.item;
+        pendingOrders.splice(pendingOrders.indexOf(ord), 1);
 
         steps.push({
           type: 'client',
@@ -237,6 +330,10 @@ export async function buildOptimalRoute() {
       }
     }
 
+    if (pendingOrders.length > 0) {
+      throw new Error(`не удалось поставить в маршрут ${pendingOrders.length} задач(и)`);
+    }
+
     if (endPoint) {
       steps.push({
         type: 'finish',
@@ -251,6 +348,7 @@ export async function buildOptimalRoute() {
       });
     }
 
+    // Нумерация точек и подписи складов
     const orderStepNumMap = new Map();
     steps.forEach((st, idx) => {
       if (st.type === 'client' && st.orderId) {
@@ -264,7 +362,7 @@ export async function buildOptimalRoute() {
     steps.forEach((st) => {
       if (st.type === 'warehouse' && st.warehouseId) {
         const linkedLabels = activeTasks
-          .filter(o => (o.warehouse_ids || []).map(Number).includes(Number(st.warehouseId)))
+          .filter(o => usableWhIds(o).includes(Number(st.warehouseId)))
           .map(o => {
             if (isPickupOnlyTask(o)) {
               const mgr = getManagerDisplayName(o.manager_id);
@@ -280,12 +378,23 @@ export async function buildOptimalRoute() {
 
     state.builtRouteSteps = steps;
     state.activeRouteStart = startPos;
-    state.activeRouteDate = todayStr;
+    state.activeRouteDate = getToday();
+    state.routeOwnerId = myId();
+    state.lastRouteKey = null;
 
-    if (mapRedrawCallback) await mapRedrawCallback(startPos, steps, true);
     await syncRouteToCloud();
-    if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+    await mapRedrawCallback?.(startPos, steps, true);
+    renderRouteUI();
+    haptic('success');
+
+    const warnings = [];
+    if (missingWhCount) warnings.push(`${missingWhCount} задач(и) ссылаются на удалённый склад — склад не учтён`);
+    if (skipped.length) warnings.push(`${skipped.length} задач(и) не попали в маршрут (нет координат или склада)`);
+    if (warnings.length) alert('⚠️ ' + warnings.join('\n⚠️ '));
+  } catch (err) {
+    alert('Ошибка построения маршрута: ' + err.message);
   } finally {
+    state.routeBusy = false;
     btn.disabled = false;
     btn.textContent = '🚀 Пересчитать маршрут';
   }
@@ -293,139 +402,166 @@ export async function buildOptimalRoute() {
 
 export async function toggleStepDone(idx) {
   const st = state.builtRouteSteps[idx];
-  if (!st) return;
-  const wasDone = st.done;
-  st.done = !st.done;
-  if (st.orderId) {
-    await sbRest(`orders?id=eq.${st.orderId}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ status: st.done ? 'delivered' : 'new' })
-    });
-  }
-  if (tg.HapticFeedback) tg.HapticFeedback.impactOccurred('light');
-  renderRouteStepsList();
-  if (state.activeRouteStart && mapRedrawCallback) {
-    await mapRedrawCallback(state.activeRouteStart, state.builtRouteSteps, false);
-  }
-  await syncRouteToCloud();
+  if (!st || !isOwnRoute()) return;
 
-  if (!wasDone && st.done) {
-    window.onDriverActionLocation?.('шаг выполнен', { lat: st.lat, lng: st.lng });
+  const next = !st.done;
+  state.routeBusy = true;
+  try {
+    if (st.orderId) {
+      await sbRest(`orders?id=eq.${Number(st.orderId)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: next ? 'delivered' : 'new' })
+      });
+      const order = state.orders.find(o => Number(o.id) === Number(st.orderId));
+      if (order) order.status = next ? 'delivered' : 'new';
+    }
+    st.done = next;
+    await syncRouteToCloud();
+    haptic('light');
+    if (next) window.onDriverActionLocation?.('шаг выполнен', { lat: st.lat, lng: st.lng });
+  } catch (err) {
+    alert('Не удалось сохранить отметку: ' + err.message);
+  } finally {
+    state.routeBusy = false;
   }
+  renderRouteUI();
+  if (state.activeRouteStart) mapRedrawCallback?.(state.activeRouteStart, state.builtRouteSteps, false);
+}
+
+/** Шаги маршрута водителя (только сегодняшние). */
+export function driverRouteSteps(driver) {
+  return hasTodayRoute(driver) ? driver.route_data.steps : [];
+}
+
+/** Следующая точка для конкретного водителя — по его собственному маршруту, а не по маршруту этого устройства. */
+export function getNextTargetForDriver(driver) {
+  const next = driverRouteSteps(driver).find(
+    st => !st.done && st.type !== 'finish' && isValidLatLng(st.lat, st.lng)
+  );
+  if (next) return { lat: next.lat, lng: next.lng, title: next.title };
+
+  const lat = toNumber(driver?.lat);
+  const lng = toNumber(driver?.lng);
+  if (!isValidLatLng(lat, lng)) return null;
+
+  let nearest = null;
+  let minDist = Infinity;
+  state.orders
+    .filter(o => o.status !== 'delivered' && !isPickupOnlyTask(o) && isValidLatLng(o.lat, o.lng))
+    .forEach(o => {
+      const d = haversineDist(lat, lng, o.lat, o.lng);
+      if (d < minDist) {
+        minDist = d;
+        nearest = { lat: o.lat, lng: o.lng, title: o.address };
+      }
+    });
+  return nearest;
+}
+
+export function findEnRouteWarehouses(driver, radiusKm = 10) {
+  const dLat = toNumber(driver?.lat);
+  const dLng = toNumber(driver?.lng);
+  if (!isValidLatLng(dLat, dLng)) return { list: [], nextTarget: null };
+
+  const nextTarget = getNextTargetForDriver(driver);
+  const directDistToTarget = nextTarget
+    ? haversineDist(dLat, dLng, nextTarget.lat, nextTarget.lng)
+    : 0;
+
+  const candidates = state.warehouses
+    .filter(w => isValidLatLng(w.lat, w.lng))
+    .map(w => {
+      const distFromDriver = haversineDist(dLat, dLng, w.lat, w.lng);
+      if (distFromDriver > radiusKm) return null;
+
+      let detourKm = 0;
+      if (nextTarget && directDistToTarget > 0.5) {
+        const distWhToTarget = haversineDist(w.lat, w.lng, nextTarget.lat, nextTarget.lng);
+        detourKm = Math.max(0, distFromDriver + distWhToTarget - directDistToTarget);
+        const maxAllowedDetour = Math.max(3.5, radiusKm * 0.6);
+        if (detourKm > maxAllowedDetour) return null;
+      }
+
+      const score = nextTarget ? (detourKm * 1.5 + distFromDriver * 0.5) : distFromDriver;
+      return { ...w, distFromDriver, detourKm, score };
+    })
+    .filter(Boolean);
+
+  candidates.sort((a, b) => a.score - b.score);
+  return { list: candidates, nextTarget };
 }
 
 export function renderRouteStepsList() {
   const container = document.getElementById('route-steps-list');
+  const gmapsBox = document.getElementById('gmaps-links-container');
   if (!container) return;
 
-  container.innerHTML = state.builtRouteSteps.map((st, idx) => {
+  const own = isOwnRoute();
+  let banner = '';
+  if (!own) {
+    const owner = state.driverLocations.find(d => Number(d.driver_id) === Number(state.routeOwnerId));
+    banner = `<div style="font-size:12px; color:#6b7280; background:rgba(128,128,128,0.08); padding:8px 12px; border-radius:8px; margin-bottom:10px;">👀 Маршрут водителя ${esc(owner?.driver_name || '')} — только просмотр</div>`;
+  }
+
+  container.innerHTML = banner + state.builtRouteSteps.map((st, idx) => {
     const isFinish = st.type === 'finish';
     const isClient = st.type === 'client';
-    const badgeClass = isFinish ? 'step-wh' : (st.type === 'warehouse' ? 'step-wh' : 'step-client');
-    const badgeStyle = isFinish ? 'background:#f59e0b;' : '';
     const icon = isFinish ? '🏁' : (st.type === 'warehouse' ? '🏭' : '🏠');
-    const normPhone = normalizeUaPhone(st.phone);
-    const safePhone = normPhone.replace(/'/g, "\\'");
+    const badgeClass = isClient ? 'step-client' : 'step-wh';
+    const badgeStyle = isFinish ? 'background:#f59e0b;' : '';
+    const phone = normalizeUaPhone(st.phone);
 
     const managerRow = st.managerName
-      ? `<div style="font-size:11px; color:#2563eb; font-weight:600; margin-top:2px;">💼 Менеджер: ${st.managerName}</div>`
+      ? `<div style="font-size:11px; color:#2563eb; font-weight:600; margin-top:2px;">💼 Менеджер: ${esc(st.managerName)}</div>`
       : '';
 
-    const contactRow = normPhone
-      ? `
+    let contacts = '';
+    if (phone) {
+      contacts = `
         <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:5px;">
-          <button type="button" class="wh-btn wh-btn-map" style="padding:4px 8px; font-size:11px;" onclick="window.openTelegramChat('${safePhone}')">✈️ Чат (${normPhone})</button>
-          ${isClient ? `<button type="button" class="wh-btn wh-btn-edit" style="padding:4px 8px; font-size:11px;" onclick="window.openRequisitesModal('${safePhone}')">💳 Реквизиты</button>` : ''}
-        </div>
-      `
-      : (isClient ? `<div style="margin-top:5px;"><button type="button" class="wh-btn wh-btn-edit" style="padding:4px 8px; font-size:11px;" onclick="window.openRequisitesModal('')">💳 Скопировать реквизиты ФОП</button></div>` : '');
+          <button type="button" class="wh-btn wh-btn-map" style="padding:4px 8px; font-size:11px;" data-act="openChat" data-phone="${esc(phone)}">✈️ Чат (${esc(phone)})</button>
+          ${isClient ? `<button type="button" class="wh-btn wh-btn-edit" style="padding:4px 8px; font-size:11px;" data-act="openReq" data-phone="${esc(phone)}">💳 Реквизиты</button>` : ''}
+        </div>`;
+    } else if (isClient) {
+      contacts = `<div style="margin-top:5px;"><button type="button" class="wh-btn wh-btn-edit" style="padding:4px 8px; font-size:11px;" data-act="openReq" data-phone="">💳 Скопировать реквизиты ФОП</button></div>`;
+    }
 
     return `
       <div class="route-step ${st.done ? 'done' : ''}">
         <div class="step-num ${badgeClass}" style="${badgeStyle}">${isFinish ? '🏁' : idx + 1}</div>
         <div class="step-body">
-          <div class="step-title">${icon} ${st.title}</div>
+          <div class="step-title">${icon} ${esc(st.title)}</div>
           ${managerRow}
-          <div class="step-sub">${st.subtitle}</div>
-          ${st.note ? `<div class="wh-note-badge" style="margin-top:4px;">🔑 ${st.note}</div>` : ''}
-          ${contactRow}
+          <div class="step-sub">${esc(st.subtitle)}</div>
+          ${st.note ? `<div class="wh-note-badge" style="margin-top:4px;">🔑 ${esc(st.note)}</div>` : ''}
+          ${contacts}
           <div class="step-actions">
-            <button type="button" class="wh-btn wh-btn-nav" onclick="window.openExternalNav(${st.lat}, ${st.lng})">🧭 В навигатор</button>
-            <button type="button" class="wh-btn ${st.done ? 'wh-btn-edit' : 'wh-btn-map'}" onclick="window.toggleStepDone(${idx})">${st.done ? '↩️ Вернуть' : '✅ Выполнено'}</button>
+            <button type="button" class="wh-btn wh-btn-nav" data-act="openNav" data-lat="${esc(st.lat)}" data-lng="${esc(st.lng)}">🧭 В навигатор</button>
+            <button type="button" class="wh-btn ${st.done ? 'wh-btn-edit' : 'wh-btn-map'}" data-act="toggleStep" data-idx="${idx}" ${own ? '' : 'disabled'}>${st.done ? '↩️ Вернуть' : '✅ Выполнено'}</button>
           </div>
         </div>
-      </div>
-    `;
+      </div>`;
   }).join('');
 
-  const gmapsContainer = document.getElementById('gmaps-links-container');
-  const chunkSize = 9;
-  const chunks = [];
-  for (let i = 0; i < state.builtRouteSteps.length; i += chunkSize) {
-    chunks.push(state.builtRouteSteps.slice(i, i + chunkSize));
-  }
+  if (gmapsBox) {
+    const valid = state.builtRouteSteps.filter(s => isValidLatLng(s.lat, s.lng));
+    const chunks = [];
+    for (let i = 0; i < valid.length; i += 9) chunks.push(valid.slice(i, i + 9));
 
-  gmapsContainer.innerHTML = chunks.map((chunk, cIdx) => {
-    const dest = chunk[chunk.length - 1];
-    const waypoints = chunk.slice(0, -1).map(s => `${s.lat},${s.lng}`).join('|');
-    let url = `https://www.google.com/maps/dir/?api=1&destination=${dest.lat},${dest.lng}&travelmode=driving`;
-    if (waypoints) url += `&waypoints=${encodeURIComponent(waypoints)}`;
-    const label = chunks.length > 1
-      ? `🗺️ Открыть в Google Maps (Часть ${cIdx + 1} из ${chunks.length})`
-      : `🗺️ Открыть весь маршрут в Google Maps`;
-    return `<button type="button" class="btn btn-primary" onclick="window.openExternalUrl('${url}')">${label}</button>`;
-  }).join('');
-}
-
-export function getNextTargetForDriver(driverLat, driverLng) {
-  const nextStep = state.builtRouteSteps.find(st => !st.done && st.type !== 'finish');
-  if (nextStep) {
-    return { lat: nextStep.lat, lng: nextStep.lng, title: nextStep.title };
-  }
-
-  const activeDeliveries = state.orders.filter(o => o.status !== 'delivered' && !isPickupOnlyTask(o));
-  if (activeDeliveries.length === 0) return null;
-
-  let nearest = null;
-  let minDist = Infinity;
-  activeDeliveries.forEach(o => {
-    const d = haversineDist(driverLat, driverLng, o.lat, o.lng);
-    if (d < minDist) {
-      minDist = d;
-      nearest = { lat: o.lat, lng: o.lng, title: o.address };
-    }
-  });
-  return nearest;
-}
-
-export function findEnRouteWarehouses(driverLat, driverLng, radiusKm = 10) {
-  const nextTarget = getNextTargetForDriver(driverLat, driverLng);
-  const directDistToTarget = nextTarget
-    ? haversineDist(driverLat, driverLng, nextTarget.lat, nextTarget.lng)
-    : 0;
-
-  const candidates = state.warehouses.map(w => {
-    const distFromDriver = haversineDist(driverLat, driverLng, w.lat, w.lng);
-    if (distFromDriver > radiusKm) return null;
-
-    let detourKm = 0;
-    let isOnTheWay = true;
-
-    if (nextTarget && directDistToTarget > 0.5) {
-      const distWhToTarget = haversineDist(w.lat, w.lng, nextTarget.lat, nextTarget.lng);
-      detourKm = Math.max(0, distFromDriver + distWhToTarget - directDistToTarget);
-      const maxAllowedDetour = Math.max(3.5, radiusKm * 0.6);
-      if (detourKm > maxAllowedDetour) {
-        isOnTheWay = false;
+    gmapsBox.innerHTML = chunks.map((chunk, cIdx) => {
+      const dest = chunk[chunk.length - 1];
+      const waypoints = chunk.slice(0, -1).map(s => `${s.lat},${s.lng}`).join('|');
+      let url = `https://www.google.com/maps/dir/?api=1&destination=${dest.lat},${dest.lng}&travelmode=driving`;
+      if (cIdx > 0) {
+        // Начинаем часть с последней точки предыдущей части, а не с текущей позиции телефона.
+        const prev = chunks[cIdx - 1][chunks[cIdx - 1].length - 1];
+        url += `&origin=${prev.lat},${prev.lng}`;
       }
-    }
-
-    if (!isOnTheWay) return null;
-    const score = nextTarget ? (detourKm * 1.5 + distFromDriver * 0.5) : distFromDriver;
-
-    return { ...w, distFromDriver, detourKm, score };
-  }).filter(Boolean);
-
-  candidates.sort((a, b) => a.score - b.score);
-  return { list: candidates, nextTarget };
+      if (waypoints) url += `&waypoints=${encodeURIComponent(waypoints)}`;
+      const label = chunks.length > 1
+        ? `🗺️ Открыть в Google Maps (Часть ${cIdx + 1} из ${chunks.length})`
+        : '🗺️ Открыть весь маршрут в Google Maps';
+      return `<button type="button" class="btn btn-primary" data-act="openUrl" data-url="${esc(url)}">${esc(label)}</button>`;
+    }).join('');
+  }
 }
