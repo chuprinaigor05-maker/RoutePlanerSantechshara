@@ -415,6 +415,58 @@ export async function buildOptimalRoute() {
   }
 }
 
+/** Заказы, которые нужно забрать на складе whId. Уже выданные доставки не учитываем, заборы на завтра учитываем. */
+function orderIdsForWarehouse(whId) {
+  const id = Number(whId);
+  return state.orders
+    .filter(o => (o.status !== 'delivered' || isPickupOnlyTask(o)) && (o.warehouse_ids || []).map(Number).includes(id))
+    .map(o => Number(o.id));
+}
+
+/** Заказы, связанные с шагом маршрута. */
+function orderIdsForStep(st) {
+  if (st.type === 'warehouse') return orderIdsForWarehouse(st.warehouseId);
+  return st.orderId ? [Number(st.orderId)] : [];
+}
+
+/** Примерное время прибытия: прямая × 1.3, средняя скорость 25 км/ч, +3 минуты на остановку. */
+function estimateArrival(from, to) {
+  const km = haversineDist(from.lat, from.lng, to.lat, to.lng) * 1.3;
+  const minutes = Math.max(3, Math.round((km / 25) * 60) + 3);
+  const eta = new Date(Date.now() + minutes * 60000).toLocaleTimeString('uk-UA', {
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone: 'Europe/Kiev'
+  });
+  return { minutes, eta };
+}
+
+/** Уведомление о выполненной точке и о следующей точке с примерным временем. */
+function notifyPointDone(idx) {
+  const st = state.builtRouteSteps[idx];
+  const nextStep = state.builtRouteSteps
+    .slice(idx + 1)
+    .find(s => !s.done && s.type !== 'finish' && isValidLatLng(s.lat, s.lng));
+
+  let next = null;
+  if (nextStep) {
+    const { minutes, eta } = estimateArrival(st, nextStep);
+    next = {
+      title: nextStep.title,
+      order_ids: orderIdsForStep(nextStep),
+      minutes,
+      eta
+    };
+  }
+
+  notify('point_done', null, myId(), {
+    kind: st.type === 'warehouse' ? 'warehouse' : 'client',
+    title: st.title,
+    order_ids: orderIdsForStep(st),
+    next
+  });
+}
+
 export async function toggleStepDone(idx) {
   const st = state.builtRouteSteps[idx];
   if (!st || !isOwnRoute()) return;
@@ -433,7 +485,7 @@ export async function toggleStepDone(idx) {
     st.done = next;
     await syncRouteToCloud();
     haptic('light');
-    if (next && st.orderId) notify('step_done', st.orderId, myId());
+    if (next && st.type !== 'finish') notifyPointDone(idx);
     if (next) window.onDriverActionLocation?.('шаг выполнен', { lat: st.lat, lng: st.lng });
   } catch (err) {
     alert('Не удалось сохранить отметку: ' + err.message);
