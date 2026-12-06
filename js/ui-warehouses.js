@@ -1,7 +1,8 @@
-import { CONFIG } from './config.js';
-import { state, tg, sbRest, canManageWarehouses } from './state.js';
-import { renderOrderWarehouseChips } from './ui-orders.js';
+import { state, sbRest, haptic, canManageWarehouses, normalizeUaPhone } from './state.js';
+import { esc, toNumber, isValidLatLng } from './utils.js';
 import { renderWarehousesOnMap } from './ui-map.js';
+import { renderOrderWarehouseChips } from './ui-orders.js';
+import { CONFIG } from './config.js';
 
 export function populateStartSelect() {
   const sel = document.getElementById('start-point-select');
@@ -9,8 +10,8 @@ export function populateStartSelect() {
   const currentVal = sel.value;
   sel.innerHTML = `
     <option value="gps">📡 Моя текущая геопозиция (GPS)</option>
-    <option value="obolonsky">🏠 ${CONFIG.DEFAULT_START.label}</option>
-    ${state.warehouses.map(w => `<option value="wh_${w.id}">🏭 Старт со склада: ${w.name}</option>`).join('')}
+    <option value="default">🏠 ${esc(CONFIG.DEFAULT_START.label)}</option>
+    ${state.warehouses.map(w => `<option value="wh_${Number(w.id)}">🏭 Старт со склада: ${esc(w.name)}</option>`).join('')}
   `;
   if ([...sel.options].some(o => o.value === currentVal)) sel.value = currentVal;
 }
@@ -34,13 +35,13 @@ export function renderWarehousesList() {
   const isAdmin = canManageWarehouses();
 
   const filtered = state.warehouses.filter(w =>
-    w.name.toLowerCase().includes(query) ||
-    (w.phone && w.phone.toLowerCase().includes(query)) ||
-    (w.note && w.note.toLowerCase().includes(query))
+    (w.name || '').toLowerCase().includes(query) ||
+    (w.phone || '').toLowerCase().includes(query) ||
+    (w.note || '').toLowerCase().includes(query)
   );
 
   const readOnlyNotice = !isAdmin
-    ? `<div style="font-size:12px; color:#6b7280; background:rgba(128,128,128,0.08); padding:8px 12px; border-radius:8px; margin-bottom:10px;">🔒 База складов в режиме просмотра (редактирование доступно только администратору)</div>`
+    ? '<div style="font-size:12px; color:#6b7280; background:rgba(128,128,128,0.08); padding:8px 12px; border-radius:8px; margin-bottom:10px;">🔒 База складов в режиме просмотра (редактирование доступно только администратору)</div>'
     : '';
 
   if (filtered.length === 0) {
@@ -49,36 +50,33 @@ export function renderWarehousesList() {
   }
 
   listEl.innerHTML = readOnlyNotice + filtered.map(w => {
-    const safePhone = (w.phone || '').replace(/'/g, "\\'");
+    const id = Number(w.id);
+    const phone = normalizeUaPhone(w.phone);
     const adminBtns = isAdmin
-      ? `
-        <button type="button" class="wh-btn wh-btn-edit" onclick="window.editWarehouse(${w.id})">✏️ Изм.</button>
-        <button type="button" class="wh-btn wh-btn-del" onclick="window.deleteWarehouse(${w.id})">🗑️</button>
-      `
+      ? `<button type="button" class="wh-btn wh-btn-edit" data-act="editWh" data-id="${id}">✏️ Изм.</button>
+         <button type="button" class="wh-btn wh-btn-del" data-act="deleteWh" data-id="${id}">🗑️</button>`
       : '';
 
     return `
       <div class="wh-item">
-        <div class="wh-header">
-          <div class="wh-name">🏭 ${w.name}</div>
-        </div>
-        ${w.note ? `<div class="wh-note-badge">🔑 ${w.note}</div>` : ''}
+        <div class="wh-header"><div class="wh-name">🏭 ${esc(w.name)}</div></div>
+        ${w.note ? `<div class="wh-note-badge">🔑 ${esc(w.note)}</div>` : ''}
         ${w.phone ? `
           <div class="wh-phone-row">
-            <span class="wh-phone-text">📞 ${w.phone}</span>
-            <button type="button" class="wh-copy-btn" onclick="window.copyText('${safePhone}', this)">📋 Копировать</button>
-          </div>
-        ` : ''}
-        <div class="wh-meta">🌐 ${w.lat}, ${w.lng}</div>
+            <span class="wh-phone-text">📞 ${esc(w.phone)}</span>
+            <button type="button" class="wh-copy-btn" data-act="copy" data-text="${esc(phone || w.phone)}">📋 Копировать</button>
+          </div>` : ''}
+        <div class="wh-meta">🌐 ${esc(w.lat)}, ${esc(w.lng)}</div>
         <div class="wh-actions">
-          <button type="button" class="wh-btn wh-btn-map" onclick="window.focusPoint(${w.lat}, ${w.lng})">📍 Карта</button>
-          <button type="button" class="wh-btn wh-btn-nav" onclick="window.openExternalNav(${w.lat}, ${w.lng})">🧭 Ехать</button>
+          <button type="button" class="wh-btn wh-btn-map" data-act="focus" data-lat="${esc(w.lat)}" data-lng="${esc(w.lng)}">📍 Карта</button>
+          <button type="button" class="wh-btn wh-btn-nav" data-act="openNav" data-lat="${esc(w.lat)}" data-lng="${esc(w.lng)}">🧭 Ехать</button>
           ${adminBtns}
         </div>
-      </div>
-    `;
+      </div>`;
   }).join('');
 }
+
+const UA_BOUNDS = { latMin: 44, latMax: 53, lngMin: 22, lngMax: 41 };
 
 export async function saveWarehouse() {
   if (!canManageWarehouses()) {
@@ -96,27 +94,26 @@ export async function saveWarehouse() {
     alert('Укажи название склада и координаты!');
     return;
   }
-  const parts = coordsRaw.split(',').map(s => parseFloat(s.trim()));
-  if (parts.length !== 2 || isNaN(parts[0]) || isNaN(parts[1])) {
-    alert('Неверный формат координат.');
+  const parts = coordsRaw.split(',').map(s => toNumber(s));
+  if (parts.length !== 2 || !isValidLatLng(parts[0], parts[1])) {
+    alert('Неверный формат координат. Пример: 50.4501, 30.5234 (сначала широта, потом долгота).');
+    return;
+  }
+  const [lat, lng] = parts;
+  const outsideUa = lat < UA_BOUNDS.latMin || lat > UA_BOUNDS.latMax || lng < UA_BOUNDS.lngMin || lng > UA_BOUNDS.lngMax;
+  if (outsideUa && !confirm(`Координаты ${lat}, ${lng} похожи на ошибку (не Украина). Сохранить всё равно?`)) {
     return;
   }
 
+  const body = JSON.stringify({ name, phone, lat, lng, note });
   try {
     if (editId) {
-      await sbRest(`warehouses?id=eq.${editId}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ name, phone, lat: parts[0], lng: parts[1], note })
-      });
+      await sbRest(`warehouses?id=eq.${Number(editId)}`, { method: 'PATCH', body });
     } else {
-      await sbRest('warehouses', {
-        method: 'POST',
-        body: JSON.stringify([{ name, phone, lat: parts[0], lng: parts[1], note }])
-      });
+      await sbRest('warehouses', { method: 'POST', body: JSON.stringify([{ name, phone, lat, lng, note }]) });
     }
-
     resetWhForm();
-    if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+    haptic('success');
     await loadWarehouses();
   } catch (err) {
     alert('Ошибка сохранения склада: ' + err.message);
@@ -136,7 +133,7 @@ export function editWarehouse(id) {
   document.getElementById('save-wh-btn').textContent = 'Сохранить изменения';
   document.getElementById('cancel-edit-btn').style.display = 'inline-flex';
   toggleAddForm(true);
-  document.getElementById('warehouses-scroll').scrollTo({ top: 0, behavior: 'smooth' });
+  document.getElementById('warehouses-scroll')?.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 export async function deleteWarehouse(id) {
@@ -144,9 +141,23 @@ export async function deleteWarehouse(id) {
     alert('Недостаточно прав: удалять склады может только администратор.');
     return;
   }
-  if (!confirm('Удалить этот склад из общей базы?')) return;
+  const linkedOrders = state.orders.filter(o => (o.warehouse_ids || []).map(Number).includes(Number(id)));
+  const question = linkedOrders.length
+    ? `На этом складе ${linkedOrders.length} задач(и). Склад будет убран из них. Удалить склад?`
+    : 'Удалить этот склад из общей базы?';
+  if (!confirm(question)) return;
+
   try {
-    await sbRest(`warehouses?id=eq.${id}`, { method: 'DELETE' });
+    // Сначала чистим ссылки в задачах, потом удаляем склад — не остаётся «висячих» id.
+    for (const o of linkedOrders) {
+      const next = (o.warehouse_ids || []).filter(x => Number(x) !== Number(id));
+      await sbRest(`orders?id=eq.${Number(o.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ warehouse_ids: next })
+      });
+      o.warehouse_ids = next;
+    }
+    await sbRest(`warehouses?id=eq.${Number(id)}`, { method: 'DELETE' });
     await loadWarehouses();
   } catch (err) {
     alert('Ошибка удаления склада: ' + err.message);
