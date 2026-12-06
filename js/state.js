@@ -1,15 +1,37 @@
-import { CONFIG } from './config.js';
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+import { CONFIG } from './config.js';
+import { localDateStr, normalizeUaPhone } from './utils.js';
 
-export const tg = window.Telegram.WebApp;
-tg.ready();
-tg.expand();
+// Если Telegram SDK не загрузился (блокировка, офлайн), не даём ему уронить весь модуль.
+const telegramStub = {
+  ready() {},
+  expand() {},
+  initDataUnsafe: {},
+  HapticFeedback: null,
+  openLink(url) { window.open(url, '_blank', 'noopener'); },
+  openTelegramLink(url) { window.open(url, '_blank', 'noopener'); }
+};
+
+export const tg = window.Telegram?.WebApp ?? telegramStub;
+tg.ready?.();
+tg.expand?.();
 
 export const supabase = createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_KEY);
 export const PICKUP_MARKER = '__WAREHOUSE_PICKUP__';
-export const todayStr = new Date().toISOString().split('T')[0];
 
-const savedRadius = parseFloat(localStorage.getItem('driver_nearby_radius_km'));
+/** Сегодняшняя дата по локальному времени (вычисляется при каждом вызове, не один раз при загрузке). */
+export const getToday = () => localDateStr();
+
+const ONLINE_WINDOW_MS = 30 * 60 * 1000; // водитель считается онлайн, если отметка моложе 30 минут
+const RADIUS_KEY = 'driver_nearby_radius_km';
+
+function readSavedRadius() {
+  try {
+    const v = parseFloat(localStorage.getItem(RADIUS_KEY));
+    if (!Number.isNaN(v) && v >= 1 && v <= 100) return v;
+  } catch (e) { /* localStorage недоступен — берём значение по умолчанию */ }
+  return 10;
+}
 
 export const state = {
   currentUser: null,
@@ -20,20 +42,23 @@ export const state = {
   driverLocations: [],
   selectedWhForOrder: new Set(),
   currentTaskMode: 'delivery',
+
+  // Маршрут: builtRouteSteps — то, что показано на экране. routeOwnerId — чей это маршрут.
   builtRouteSteps: [],
   activeRouteStart: null,
   activeRouteStats: '',
   activeRouteDate: null,
-  pickTarget: null,
-  nearbyRadiusKm: (!isNaN(savedRadius) && savedRadius >= 1 && savedRadius <= 100) ? savedRadius : 10,
-  activeChatPhoneForModal: '',
+  routeOwnerId: null,
+  routeBusy: false,      // пока true, опрос не перезаписывает локальный маршрут
+  lastRouteKey: null,
 
-  isGpsTracking: false,
-  gpsWatchId: null,
-  gpsBackupTimerId: null,
-  lastSentTimestamp: 0,
+  pickTarget: null,
+  nearbyRadiusKm: readSavedRadius(),
+  activeChatPhoneForModal: '',
+  openDriverId: null,
+
   lastKnownCoords: null,
-  wakeLockSentinel: null,
+  lastSentTimestamp: 0,
 
   gmap: null,
   geocoder: null,
@@ -44,33 +69,43 @@ export const state = {
   gWhMarkers: [],
   gDriverMarkers: [],
   gRouteOverlays: [],
-  gHighlightOverlays: []
+  gHighlightOverlays: [],
+  routeCache: null
 };
 
+// ---------- Роли ----------
+// ВНИМАНИЕ: это только UI-подсказки. Реальную защиту данных должна давать база (RLS / серверная проверка).
+export const currentRole = () => state.currentUser?.role ?? null;
+export const canManageWarehouses = () => currentRole() === 'admin';
+export const canManageRoute = () => ['admin', 'driver'].includes(currentRole());
+export const canBroadcastLocation = () => canManageRoute();
+
+// ---------- Водители ----------
+export function isDriverOnline(d) {
+  if (!d || !d.is_online) return false;
+  const t = Date.parse(d.updated_at);
+  return Number.isFinite(t) && Date.now() - t < ONLINE_WINDOW_MS;
+}
+
 export function getActiveDriverRecord() {
-  return state.driverLocations.find(d => d.is_online) || state.driverLocations[0] || null;
+  return state.driverLocations.find(isDriverOnline) || state.driverLocations[0] || null;
 }
 
 export function getEffectiveRadiusKm() {
   const activeDriver = getActiveDriverRecord();
-  if (state.currentUser?.role === 'driver' || state.currentUser?.role === 'admin') {
+  if (currentRole() === 'driver' || currentRole() === 'admin') {
     return state.nearbyRadiusKm;
   }
   const dbRadius = parseFloat(activeDriver?.nearby_radius_km);
-  if (!isNaN(dbRadius) && dbRadius >= 1 && dbRadius <= 100) {
-    return dbRadius;
-  }
+  if (!Number.isNaN(dbRadius) && dbRadius >= 1 && dbRadius <= 100) return dbRadius;
   return state.nearbyRadiusKm;
 }
 
-export function canManageWarehouses() {
-  return state.currentUser && state.currentUser.role === 'admin';
-}
-
+// ---------- Задачи ----------
 export function isPickupOnlyTask(orderObj) {
-  return orderObj && (
+  return Boolean(orderObj) && (
     orderObj.address === PICKUP_MARKER ||
-    (orderObj.address && orderObj.address.startsWith('📦 Забор со склада'))
+    (typeof orderObj.address === 'string' && orderObj.address.startsWith('📦 Забор со склада'))
   );
 }
 
@@ -80,29 +115,21 @@ export function getManagerDisplayName(managerId) {
   return found ? found.full_name : '';
 }
 
-export function normalizeUaPhone(rawPhone) {
-  if (!rawPhone) return '';
-  const digits = String(rawPhone).replace(/\D/g, '');
-  if (!digits) return '';
-  if (digits.length === 10 && digits.startsWith('0')) return '+38' + digits;
-  if (digits.length === 12 && digits.startsWith('380')) return '+' + digits;
-  if (digits.length === 9) return '+380' + digits;
-  return '+' + digits;
+// ---------- Вибрация ----------
+export function haptic(kind = 'success') {
+  const h = tg.HapticFeedback;
+  if (!h) return;
+  if (kind === 'success' || kind === 'error' || kind === 'warning') h.notificationOccurred?.(kind);
+  else if (kind === 'select') h.selectionChanged?.();
+  else h.impactOccurred?.(kind); // 'light' | 'medium' | 'heavy'
 }
 
-export function haversineDist(lat1, lng1, lat2, lng2) {
-  const R = 6371;
-  const dLat = (lat2 - lat1) * Math.PI / 180;
-  const dLng = (lng2 - lng1) * Math.PI / 180;
-  const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-            Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
-            Math.sin(dLng / 2) * Math.sin(dLng / 2);
-  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-}
-
+// ---------- Сеть ----------
 export async function sbRest(path, options = {}) {
   const url = `${CONFIG.SUPABASE_URL}/rest/v1/${path}`;
   const tgId = state.currentUser?.telegram_id || tg.initDataUnsafe?.user?.id || '';
+  // x-telegram-id НЕ является аутентификацией: его можно подделать.
+  // Настоящая проверка должна быть на сервере (проверка initData от Telegram + RLS).
   const headers = {
     'apikey': CONFIG.SUPABASE_KEY,
     'Authorization': `Bearer ${CONFIG.SUPABASE_KEY}`,
@@ -112,8 +139,8 @@ export async function sbRest(path, options = {}) {
   };
   const res = await fetch(url, { ...options, headers });
   if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`HTTP ${res.status}: ${errText}`);
+    const errText = await res.text().catch(() => '');
+    throw new Error(`HTTP ${res.status}: ${errText.slice(0, 300)}`);
   }
   const text = await res.text();
   return text ? JSON.parse(text) : null;
@@ -129,11 +156,47 @@ export function setupRealtimeSubscriptions(handlers) {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'driver_locations' }, () => handlers.onDriverLocations?.())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'app_users' }, () => handlers.onUsers?.())
       .subscribe((status) => {
-        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-          handlers.onFallbackPoll?.();
-        }
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') handlers.onFallbackPoll?.();
       });
   } catch (e) {
     console.warn('Realtime fallback:', e);
   }
+}
+
+// ---------- Внешние ссылки и буфер ----------
+export function openExternalUrl(url) {
+  if (typeof tg.openLink === 'function') tg.openLink(url);
+  else window.open(url, '_blank', 'noopener');
+}
+
+export function openTelegramChat(rawPhone) {
+  const phone = normalizeUaPhone(rawPhone);
+  if (!phone) {
+    alert('Номер телефона не указан или некорректен');
+    return;
+  }
+  const url = `https://t.me/${phone}`;
+  if (typeof tg.openTelegramLink === 'function') tg.openTelegramLink(url);
+  else openExternalUrl(url);
+}
+
+function fallbackCopy(text) {
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+  ta.remove();
+  return ok;
+}
+
+/** Возвращает Promise<boolean>. */
+export function copyToClipboard(text) {
+  if (navigator.clipboard?.writeText) {
+    return navigator.clipboard.writeText(text).then(() => true, () => fallbackCopy(text));
+  }
+  return Promise.resolve(fallbackCopy(text));
 }
