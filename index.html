@@ -21,13 +21,13 @@
   <div class="screen active" id="screen-orders">
     <div class="scroll-area" id="orders-scroll">
 
-      <!-- Панель трансляции живой геопозиции менеджерам (скрыта у менеджеров) -->
+      <!-- Панель фиксации геопозиции по действиям водителя (без фонового эфира) -->
       <div class="gps-bar" id="gps-broadcast-bar" style="display:none;">
         <div>
-          <div style="font-size:13px; font-weight:700;">📡 Геопозиция для менеджеров</div>
-          <div style="font-size:11px; color:#6b7280;" id="gps-status-text">Менеджеры не видят машину</div>
+          <div style="font-size:13px; font-weight:700;">📍 Позиция водителя</div>
+          <div style="font-size:11px; color:#6b7280;" id="gps-status-text">Обновляется при входе, навигаторе и отметке шага</div>
         </div>
-        <button type="button" class="wh-btn wh-btn-map" id="gps-toggle-btn" onclick="window.toggleGpsBroadcast()">📡 Включить эфир</button>
+        <button type="button" class="wh-btn wh-btn-map" id="gps-toggle-btn" onclick="window.pingDriverLocation()">📍 Обновить</button>
       </div>
 
       <!-- Настройка радиуса поиска попутных складов (для водителя / админа) -->
@@ -280,7 +280,7 @@
     </button>
   </div>
 
-  <script type="module" src="./js/app.js?v=300"></script>
+  <script type="module" src="./js/app.js?v=310"></script>
   <script async defer src="https://maps.googleapis.com/maps/api/js?key=AIzaSyDD7_sEBPN1Lc3m6uGGIecmgvWyT-Io4fg&language=ru&region=UA&callback=initGoogleMap"></script>
 </body>
 </html>
