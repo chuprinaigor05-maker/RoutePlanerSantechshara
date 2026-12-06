@@ -1,4 +1,4 @@
-import { state, tg, todayStr, sbRest } from './state.js';
+import { state, tg, todayStr, sbRest, getActiveDriverRecord, getEffectiveRadiusKm } from './state.js';
 import { hydrateSharedRouteFromDrivers } from './route.js';
 
 let driversMapCallback = null;
@@ -10,34 +10,72 @@ export function registerGpsCallbacks({ onRenderDriversOnMap, onBuildDriverPopup 
 }
 
 export function updateDriverRadiusUI() {
+  const effectiveRadius = getEffectiveRadiusKm();
   const valEl = document.getElementById('driver-radius-value');
   const customInput = document.getElementById('driver-radius-custom');
-  if (valEl) valEl.textContent = `${state.nearbyRadiusKm} км`;
+  if (valEl) valEl.textContent = `${effectiveRadius} км`;
   if (customInput && document.activeElement !== customInput) {
-    customInput.value = state.nearbyRadiusKm;
+    customInput.value = effectiveRadius;
   }
 
   [3, 5, 10, 15, 20].forEach(preset => {
     const btn = document.getElementById(`rad-preset-${preset}`);
     if (!btn) return;
-    btn.className = Number(state.nearbyRadiusKm) === preset ? 'wh-btn wh-btn-map' : 'wh-btn wh-btn-edit';
+    btn.className = Number(effectiveRadius) === preset ? 'wh-btn wh-btn-map' : 'wh-btn wh-btn-edit';
   });
 }
 
-export function saveAndApplyDriverRadius(radiusKm) {
+async function syncRadiusToSupabase(radiusKm) {
+  if (!state.currentUser) return;
+  try {
+    const existing = state.driverLocations.find(d => Number(d.driver_id) === Number(state.currentUser.telegram_id));
+    if (existing) {
+      existing.nearby_radius_km = radiusKm;
+      await sbRest(`driver_locations?driver_id=eq.${state.currentUser.telegram_id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ nearby_radius_km: radiusKm })
+      });
+    } else {
+      const fallbackLat = state.lastKnownCoords?.latitude ?? state.activeRouteStart?.lat ?? 50.4501;
+      const fallbackLng = state.lastKnownCoords?.longitude ?? state.activeRouteStart?.lng ?? 30.5234;
+      const newRow = {
+        driver_id: state.currentUser.telegram_id,
+        driver_name: state.currentUser.full_name,
+        lat: fallbackLat,
+        lng: fallbackLng,
+        speed: 0,
+        is_online: true,
+        nearby_radius_km: radiusKm,
+        updated_at: new Date().toISOString()
+      };
+      state.driverLocations.push(newRow);
+      await sbRest('driver_locations?on_conflict=driver_id', {
+        method: 'POST',
+        headers: { 'Prefer': 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify([newRow])
+      });
+    }
+  } catch (err) {
+    console.warn('Не удалось синхронизировать радиус в БД:', err);
+  }
+}
+
+export async function saveAndApplyDriverRadius(radiusKm) {
   const num = parseFloat(radiusKm);
   if (isNaN(num) || num < 1 || num > 100) {
     alert('Укажи радиус от 1 до 100 км.');
     return;
   }
-  state.nearbyRadiusKm = Math.round(num * 10) / 10;
+  const rounded = Math.round(num * 10) / 10;
+  state.nearbyRadiusKm = rounded;
   try {
-    localStorage.setItem('driver_nearby_radius_km', String(state.nearbyRadiusKm));
+    localStorage.setItem('driver_nearby_radius_km', String(rounded));
   } catch (e) {}
 
   updateDriverRadiusUI();
+  await syncRadiusToSupabase(rounded);
 
-  const activeDriver = state.driverLocations.find(d => d.is_online);
+  const activeDriver = getActiveDriverRecord();
   if (activeDriver && state.gmap && state.sharedInfoWindow && driverPopupBuilder) {
     state.sharedInfoWindow.setContent(driverPopupBuilder(activeDriver));
   }
@@ -66,6 +104,7 @@ async function writeLocationToSupabase(lat, lng, speedMs = 0, reasonLabel = '') 
     lng,
     speed: speedKmh,
     is_online: true,
+    nearby_radius_km: state.nearbyRadiusKm,
     updated_at: new Date().toISOString(),
     ...(routePayload !== undefined ? { route_data: routePayload } : {})
   };
@@ -82,12 +121,7 @@ async function writeLocationToSupabase(lat, lng, speedMs = 0, reasonLabel = '') 
 
     const existing = state.driverLocations.find(d => Number(d.driver_id) === Number(state.currentUser.telegram_id));
     if (existing) {
-      existing.lat = lat;
-      existing.lng = lng;
-      existing.speed = speedKmh;
-      existing.is_online = true;
-      existing.updated_at = record.updated_at;
-      if (routePayload !== undefined) existing.route_data = routePayload;
+      Object.assign(existing, record);
     } else {
       state.driverLocations.push(record);
     }
@@ -151,11 +185,12 @@ export function renderAdminLiveMonitor() {
   }
   el.innerHTML = activeDrivers.map(d => {
     const time = new Date(d.updated_at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+    const rad = d.nearby_radius_km || state.nearbyRadiusKm;
     return `
       <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 0; border-bottom:1px solid rgba(128,128,128,0.12);">
         <div>
           <div style="font-weight:600; font-size:13px;">🚚 ${d.driver_name}</div>
-          <div style="font-size:11px; color:#059669;">Отметка в ${time}</div>
+          <div style="font-size:11px; color:#059669;">Отметка в ${time} • Радиус ${rad} км</div>
         </div>
         <button type="button" class="wh-btn wh-btn-map" onclick="window.focusPoint(${d.lat}, ${d.lng})">📍 На карте</button>
       </div>
@@ -166,6 +201,22 @@ export function renderAdminLiveMonitor() {
 export async function loadDriverLocations() {
   const data = await sbRest('driver_locations?select=*');
   state.driverLocations = data || [];
+
+  const ownRow = state.currentUser
+    ? state.driverLocations.find(d => Number(d.driver_id) === Number(state.currentUser.telegram_id))
+    : null;
+
+  if (ownRow && (state.currentUser?.role === 'driver' || state.currentUser?.role === 'admin')) {
+    const dbRad = parseFloat(ownRow.nearby_radius_km);
+    if (!isNaN(dbRad) && dbRad >= 1 && dbRad <= 100) {
+      state.nearbyRadiusKm = dbRad;
+      try {
+        localStorage.setItem('driver_nearby_radius_km', String(dbRad));
+      } catch (e) {}
+    }
+  }
+
+  updateDriverRadiusUI();
   driversMapCallback?.();
   renderAdminLiveMonitor();
   hydrateSharedRouteFromDrivers();
