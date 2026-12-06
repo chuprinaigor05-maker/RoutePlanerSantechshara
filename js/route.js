@@ -53,6 +53,7 @@ export async function syncRouteToCloud() {
 }
 
 export function hydrateSharedRouteFromDrivers() {
+  const canSeeRouteControls = window.canManageRoute ? window.canManageRoute() : true;
   const driverWithRoute = state.driverLocations.find(
     d => d.route_data && d.route_data.date === todayStr && Array.isArray(d.route_data.steps) && d.route_data.steps.length > 0
   );
@@ -64,13 +65,18 @@ export function hydrateSharedRouteFromDrivers() {
     state.activeRouteStats = rd.stats || '';
     state.activeRouteDate = rd.date;
 
-    if (state.activeRouteStats) {
-      document.getElementById('route-stats-inline').textContent = state.activeRouteStats;
-      document.getElementById('map-route-stats').textContent = state.activeRouteStats;
+    if (canSeeRouteControls) {
+      if (state.activeRouteStats) {
+        document.getElementById('route-stats-inline').textContent = state.activeRouteStats;
+        document.getElementById('map-route-stats').textContent = state.activeRouteStats;
+      }
+      document.getElementById('route-summary-bar').classList.add('active');
+      document.getElementById('route-result-container').style.display = 'block';
+      renderRouteStepsList();
+    } else {
+      document.getElementById('route-summary-bar').classList.remove('active');
+      document.getElementById('route-result-container').style.display = 'none';
     }
-    document.getElementById('route-summary-bar').classList.add('active');
-    document.getElementById('route-result-container').style.display = 'block';
-    renderRouteStepsList();
     mapRedrawCallback?.(state.activeRouteStart, state.builtRouteSteps, false);
   } else if (state.activeRouteDate === todayStr) {
     state.builtRouteSteps = [];
@@ -81,7 +87,6 @@ export function hydrateSharedRouteFromDrivers() {
     document.getElementById('route-summary-bar').classList.remove('active');
   }
 }
-
 function getStartCoordinates() {
   return new Promise((resolve) => {
     const val = document.getElementById('start-point-select').value;
