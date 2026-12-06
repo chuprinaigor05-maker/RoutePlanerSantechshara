@@ -81,7 +81,7 @@ export const state = {
 // ---------- Роли ----------
 // ВНИМАНИЕ: это только UI-подсказки. Реальную защиту данных должна давать база (RLS / серверная проверка).
 export const currentRole = () => state.currentUser?.role ?? null;
-export const canManageWarehouses = () => currentRole() === 'admin';
+export const canManageWarehouses = () => currentRole() === 'admin' || state.currentUser?.is_admin === true;
 export const canManageRoute = () => ['admin', 'driver'].includes(currentRole());
 export const canBroadcastLocation = () => canManageRoute();
 
