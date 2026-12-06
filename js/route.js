@@ -450,10 +450,64 @@ function orderIdsForStep(st) {
   return stepOrderIds(st);
 }
 
-/** Примерное время прибытия: прямая × 1.3, средняя скорость 25 км/ч, +3 минуты на остановку. */
-function estimateArrival(from, to) {
-  const km = haversineDist(from.lat, from.lng, to.lat, to.lng) * 1.3;
-  const minutes = Math.max(3, Math.round((km / 25) * 60) + 3);
+/** Время в пути с учётом пробок (Google Routes API). Бросает ошибку, если недоступно. */
+async function drivingMinutesGoogle(from, to) {
+  const res = await fetch('https://routes.googleapis.com/directions/v2:computeRoutes', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Goog-Api-Key': CONFIG.GOOGLE_MAPS_KEY,
+      'X-Goog-FieldMask': 'routes.duration'
+    },
+    body: JSON.stringify({
+      origin: { location: { latLng: { latitude: from.lat, longitude: from.lng } } },
+      destination: { location: { latLng: { latitude: to.lat, longitude: to.lng } } },
+      travelMode: 'DRIVE',
+      routingPreference: 'TRAFFIC_AWARE',
+      departureTime: new Date(Date.now() + 60000).toISOString(),
+      languageCode: 'uk'
+    }),
+    signal: AbortSignal.timeout(6000)
+  });
+  if (!res.ok) throw new Error('Routes HTTP ' + res.status);
+  const data = await res.json();
+  const sec = parseInt(data.routes?.[0]?.duration, 10); // приходит строкой вида "1234s"
+  if (!Number.isFinite(sec)) throw new Error('Routes: нет времени в ответе');
+  return sec / 60;
+}
+
+/** Запасной вариант: OSRM (без учёта пробок). */
+async function drivingMinutesOsrm(from, to) {
+  const url = `https://router.project-osrm.org/route/v1/driving/${from.lng},${from.lat};${to.lng},${to.lat}?overview=false`;
+  const res = await fetch(url, { signal: AbortSignal.timeout(6000) });
+  if (!res.ok) throw new Error('OSRM HTTP ' + res.status);
+  const data = await res.json();
+  const sec = data.routes?.[0]?.duration;
+  if (!Number.isFinite(sec)) throw new Error('OSRM: нет маршрута');
+  return sec / 60;
+}
+
+/** Примерное время прибытия: Google с пробками → OSRM → прямая линия. */
+async function estimateArrival(from, to) {
+  let driveMin = null;
+  try {
+    driveMin = await drivingMinutesGoogle(from, to);
+  } catch (e) {
+    console.warn('Google Routes недоступен:', e.message);
+  }
+  if (driveMin === null) {
+    try {
+      driveMin = await drivingMinutesOsrm(from, to);
+    } catch (e) {
+      console.warn('OSRM недоступен:', e.message);
+    }
+  }
+  if (driveMin === null) {
+    const km = haversineDist(from.lat, from.lng, to.lat, to.lng) * 1.3;
+    driveMin = (km / 25) * 60;
+  }
+
+  const minutes = Math.max(3, Math.round(driveMin) + 3); // +3 минуты на остановку
   const eta = new Date(Date.now() + minutes * 60000).toLocaleTimeString('uk-UA', {
     hour: '2-digit',
     minute: '2-digit',
@@ -463,7 +517,7 @@ function estimateArrival(from, to) {
 }
 
 /** Уведомление о выполненной точке и о следующей точке с примерным временем. */
-function notifyPointDone(idx) {
+async function notifyPointDone(idx) {
   const st = state.builtRouteSteps[idx];
   const nextStep = state.builtRouteSteps
     .slice(idx + 1)
@@ -471,7 +525,7 @@ function notifyPointDone(idx) {
 
   let next = null;
   if (nextStep) {
-    const { minutes, eta } = estimateArrival(st, nextStep);
+    const { minutes, eta } = await estimateArrival(st, nextStep);
     next = {
       title: nextStep.title,
       order_ids: orderIdsForStep(nextStep),
@@ -506,7 +560,7 @@ export async function toggleStepDone(idx) {
     st.done = next;
     await syncRouteToCloud();
     haptic('light');
-    if (next && st.type !== 'finish') notifyPointDone(idx);
+    if (next && st.type !== 'finish') notifyPointDone(idx).catch(e => console.warn('notify:', e));
     if (next) window.onDriverActionLocation?.('шаг выполнен', { lat: st.lat, lng: st.lng });
   } catch (err) {
     alert('Не удалось сохранить отметку: ' + err.message);
