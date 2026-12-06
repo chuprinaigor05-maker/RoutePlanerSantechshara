@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Маршрутизатор доставок v2.7.1</title>
+  <title>Маршрутизатор доставок v2.8</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <link rel="stylesheet" href="./css/style.css">
 </head>
 <body>
 
   <div class="header">
-    <h1>🚚 Маршрутизатор v2.7.1</h1>
+    <h1>🚚 Маршрутизатор v2.8</h1>
     <div class="header-badges">
       <span class="badge badge-amber" id="db-status-badge">Загрузка...</span>
       <span class="badge badge-blue" id="orders-count">Задач: 0</span>
@@ -28,6 +28,26 @@
           <div style="font-size:11px; color:#6b7280;" id="gps-status-text">Менеджеры не видят машину</div>
         </div>
         <button type="button" class="wh-btn wh-btn-map" id="gps-toggle-btn" onclick="window.toggleGpsBroadcast()">📡 Включить эфир</button>
+      </div>
+
+      <!-- Настройка радиуса поиска попутных складов (для водителя / админа) -->
+      <div class="card" id="driver-radius-card" style="display:none; padding:12px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+          <span style="font-size:13px; font-weight:700;">🎯 Радиус складов по пути</span>
+          <span style="font-size:12px; font-weight:700; color:#2563eb;" id="driver-radius-value">10 км</span>
+        </div>
+        <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px;">
+          <button type="button" class="wh-btn wh-btn-edit" id="rad-preset-3" onclick="window.setDriverRadiusPreset(3)">3 км</button>
+          <button type="button" class="wh-btn wh-btn-edit" id="rad-preset-5" onclick="window.setDriverRadiusPreset(5)">5 км</button>
+          <button type="button" class="wh-btn wh-btn-map" id="rad-preset-10" onclick="window.setDriverRadiusPreset(10)">10 км</button>
+          <button type="button" class="wh-btn wh-btn-edit" id="rad-preset-15" onclick="window.setDriverRadiusPreset(15)">15 км</button>
+          <button type="button" class="wh-btn wh-btn-edit" id="rad-preset-20" onclick="window.setDriverRadiusPreset(20)">20 км</button>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px;">
+          <input type="number" id="driver-radius-custom" min="1" max="100" step="0.5" placeholder="Свой радиус, км" style="padding:7px 10px; font-size:13px; flex:1;" onkeydown="if(event.key==='Enter') window.applyCustomDriverRadius()">
+          <button type="button" class="btn btn-secondary" style="width:auto; padding:7px 12px; font-size:12px; white-space:nowrap;" onclick="window.applyCustomDriverRadius()">Применить</button>
+        </div>
+        <div style="font-size:11px; color:#6b7280; margin-top:6px;">Меньше радиус — при высокой загрузке; больше — когда есть свободное окно.</div>
       </div>
 
       <!-- Форма добавления заказа или забора со склада -->
@@ -255,7 +275,7 @@
     </button>
   </div>
 
-  <script type="module" src="./js/app.js?v=271"></script>
+  <script type="module" src="./js/app.js?v=280"></script>
   <script async defer src="https://maps.googleapis.com/maps/api/js?key=AIzaSyDD7_sEBPN1Lc3m6uGGIecmgvWyT-Io4fg&language=ru&region=UA&callback=initGoogleMap"></script>
 </body>
 </html>
