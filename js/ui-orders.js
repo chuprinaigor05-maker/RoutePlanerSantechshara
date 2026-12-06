@@ -68,6 +68,8 @@ export function renderManagerSelect() {
   }
 }
 
+export const populateOrderManagerSelect = renderManagerSelect;
+
 export function renderOrderWarehouseChips() {
   const container = document.getElementById('ord-wh-chips');
   if (!container) return;
