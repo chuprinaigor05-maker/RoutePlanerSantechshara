@@ -32,25 +32,46 @@ function hasTodayRoute(d) {
   );
 }
 
+/** Все заказы, которые относятся к шагу маршрута. */
+function stepOrderIds(st) {
+  if (Array.isArray(st.orderIds)) return st.orderIds.map(Number);
+  return st.orderId ? [Number(st.orderId)] : [];
+}
+
+function activeOrderIdSet() {
+  return new Set(state.orders.map(o => Number(o.id)));
+}
+
+/** Шаг актуален, если хотя бы один его заказ ещё существует. Шаги без привязки к заказам оставляем. */
+function isStepAlive(st, activeIds) {
+  const ids = stepOrderIds(st);
+  if (ids.length === 0) return true;
+  return ids.some(id => activeIds.has(id));
+}
+
 /**
  * Шаги маршрута водителя, которые ещё актуальны.
- * Шаги, чьих задач уже нет (удалены в базе или на другом устройстве), не показываем —
- * даже если маршрут чужой и сам не был пересохранён.
+ * Шаги, чьих заказов уже нет, не показываем.
  */
 function liveRouteSteps(driver) {
   if (!hasTodayRoute(driver)) return [];
   const steps = driver.route_data.steps;
   if (!state.ordersLoaded) return steps;
-  const active = new Set(state.orders.map(o => Number(o.id)));
-  return steps.filter(st => !st.orderId || active.has(Number(st.orderId)));
+  const active = activeOrderIdSet();
+  return steps.filter(st => isStepAlive(st, active));
 }
 
 function buildRoutePayload() {
   if (!state.builtRouteSteps.length) return null;
+  let steps = state.builtRouteSteps;
+  if (state.ordersLoaded) {
+    const active = activeOrderIdSet();
+    steps = steps.filter(st => isStepAlive(st, active));
+  }
   return {
     date: getToday(),
     start: state.activeRouteStart,
-    steps: state.builtRouteSteps,
+    steps,
     stats: state.activeRouteStats,
     updatedAt: new Date().toISOString()
   };
@@ -157,11 +178,9 @@ export function hydrateSharedRouteFromDrivers() {
 /** Удаляет из маршрута шаги, чьи заказы больше не существуют. Возвращает true, если что-то удалено. */
 export function pruneRouteToOrders() {
   if (!isOwnRoute()) return false;
-  const active = new Set(state.orders.map(o => Number(o.id)));
+  const active = activeOrderIdSet();
   const before = state.builtRouteSteps.length;
-  state.builtRouteSteps = state.builtRouteSteps.filter(
-    st => !st.orderId || active.has(Number(st.orderId))
-  );
+  state.builtRouteSteps = state.builtRouteSteps.filter(st => isStepAlive(st, active));
   return state.builtRouteSteps.length !== before;
 }
 
@@ -312,6 +331,7 @@ export async function buildOptimalRoute() {
           type: 'warehouse',
           warehouseId: whNumId,
           orderId: singlePickupOrderId,
+          orderIds: activeTasks.filter(o => usableWhIds(o).includes(whNumId)).map(o => Number(o.id)),
           title: `Забрать товар: ${wh.name}`,
           subtitle: '',
           note: wh.note || '',
@@ -330,6 +350,7 @@ export async function buildOptimalRoute() {
         steps.push({
           type: 'client',
           orderId: ord.id,
+          orderIds: [Number(ord.id)],
           rawAddress: ord.address,
           title: `Доставка №${ord.orderNum}: ${ord.address}`,
           subtitle: ord.note || 'Отдать заказ клиенту',
@@ -426,7 +447,7 @@ function orderIdsForWarehouse(whId) {
 /** Заказы, связанные с шагом маршрута. */
 function orderIdsForStep(st) {
   if (st.type === 'warehouse') return orderIdsForWarehouse(st.warehouseId);
-  return st.orderId ? [Number(st.orderId)] : [];
+  return stepOrderIds(st);
 }
 
 /** Примерное время прибытия: прямая × 1.3, средняя скорость 25 км/ч, +3 минуты на остановку. */
@@ -495,6 +516,29 @@ export async function toggleStepDone(idx) {
   renderRouteUI();
   if (state.activeRouteStart) mapRedrawCallback?.(state.activeRouteStart, state.builtRouteSteps, false);
 }
+
+/** Завершает свой маршрут: убирает его в базе и на экране. Задачи остаются в списке. */
+export async function finishMyRoute() {
+  if (!isOwnRoute()) return;
+  if (!confirm('Завершить маршрут? Маршрут уберётся у всех. Задачи останутся в списке.')) return;
+
+  const me = myId();
+  try {
+    await sbRest(`driver_locations?driver_id=eq.${me}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ route_data: null })
+    });
+    const row = state.driverLocations.find(d => Number(d.driver_id) === me);
+    if (row) row.route_data = null;
+    resetLocalRoute();
+    haptic('success');
+  } catch (err) {
+    alert('Не удалось завершить маршрут: ' + err.message);
+  }
+}
+
+// Делаем функцию доступной из onclick в HTML
+window.finishMyRoute = finishMyRoute;
 
 /** Следующая точка для конкретного водителя — по его собственному маршруту, а не по маршруту этого устройства. */
 export function getNextTargetForDriver(driver) {
@@ -605,6 +649,11 @@ export function renderRouteStepsList() {
         </div>
       </div>`;
   }).join('');
+
+  if (own) {
+    container.insertAdjacentHTML('beforeend',
+      `<button type="button" class="btn btn-outline" onclick="window.finishMyRoute()" style="margin-top:10px; width:100%;">🏁 Завершить маршрут</button>`);
+  }
 
   if (gmapsBox) {
     const valid = state.builtRouteSteps.filter(s => isValidLatLng(s.lat, s.lng));
