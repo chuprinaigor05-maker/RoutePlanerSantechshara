@@ -9,7 +9,7 @@ import {
 } from './route.js';
 import {
   registerGpsCallbacks, updateDriverRadiusUI, saveAndApplyDriverRadius,
-  toggleGpsBroadcast, loadDriverLocations
+  pingDriverLocation, loadDriverLocations
 } from './gps.js';
 import {
   registerOrderCallbacks, setTaskMode, renderOrderWarehouseChips, toggleOrderWarehouse,
@@ -31,7 +31,6 @@ import {
   loadRequisites, addRequisite, deleteRequisite
 } from './ui-admin.js';
 
-// Навигация по вкладкам
 function switchTab(tab) {
   document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
   document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
@@ -48,7 +47,6 @@ function switchTab(tab) {
   }
 }
 
-// Связывание колбэков между модулями
 registerRouteCallbacks({
   onRedrawMap: drawRouteOnMapAndList,
   onClearOverlays: clearRouteOverlays
@@ -68,9 +66,9 @@ registerMapCallbacks({
   onToggleAddForm: toggleAddForm
 });
 
-// Глобальные функции для HTML-событий
 window.switchTab = switchTab;
 window.initGoogleMap = () => createGoogleMapInstance();
+window.onDriverActionLocation = (reason, fallback) => pingDriverLocation(reason, fallback);
 
 window.openExternalUrl = function(url) {
   if (tg && typeof tg.openLink === 'function') tg.openLink(url);
@@ -78,6 +76,7 @@ window.openExternalUrl = function(url) {
 };
 
 window.openExternalNav = function(lat, lng) {
+  pingDriverLocation('навигатор', { lat, lng });
   window.openExternalUrl(`https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`);
 };
 
@@ -113,10 +112,10 @@ window.pickKyivPrediction = pickKyivPrediction;
 window.selectGeoCandidate = selectGeoCandidate;
 window.geocodeClientAddress = geocodeClientAddress;
 
-// Route & GPS
+// Route & Point Ping
 window.buildOptimalRoute = buildOptimalRoute;
 window.toggleStepDone = toggleStepDone;
-window.toggleGpsBroadcast = toggleGpsBroadcast;
+window.pingDriverLocation = () => pingDriverLocation('вручную');
 window.setDriverRadiusPreset = (km) => saveAndApplyDriverRadius(km);
 window.applyCustomDriverRadius = () => {
   const input = document.getElementById('driver-radius-custom');
@@ -161,7 +160,6 @@ window.changeUserRole = changeUserRole;
 window.addRequisite = addRequisite;
 window.deleteRequisite = deleteRequisite;
 
-// Применение прав роли к интерфейсу
 function applyRoleUI() {
   if (!state.currentUser) return;
   const roleNames = { admin: '👑 Админ', driver: '🚚 Водитель', manager: '💼 Менеджер' };
@@ -187,7 +185,6 @@ function applyRoleUI() {
   }
 }
 
-// Инициализация приложения
 async function initAuthAndData() {
   const tgUser = tg.initDataUnsafe?.user || { id: 999999999, first_name: 'Админ (Тест)', username: 'local_admin' };
   const statusBadge = document.getElementById('db-status-badge');
@@ -227,6 +224,10 @@ async function initAuthAndData() {
       loadRequisites(),
       loadDriverLocations()
     ]);
+
+    if (state.currentUser.role === 'driver' || state.currentUser.role === 'admin') {
+      pingDriverLocation('открытие');
+    }
 
     setupRealtimeSubscriptions({
       onOrders: loadOrders,
