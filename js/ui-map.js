@@ -1,5 +1,6 @@
-import { state, tg, haversineDist, normalizeUaPhone, getEffectiveRadiusKm } from './state.js';
-import { renderRouteStepsList, findEnRouteWarehouses } from './route.js';
+import { state, haptic, getEffectiveRadiusKm, isDriverOnline } from './state.js';
+import { esc, toNumber, formatTime, haversineDist, normalizeUaPhone, isValidLatLng } from './utils.js';
+import { renderRouteUI, findEnRouteWarehouses } from './route.js';
 import { setTaskMode, renderOrderWarehouseChips } from './ui-orders.js';
 
 let switchTabCallback = null;
@@ -18,6 +19,19 @@ export function clearHighlightOverlays() {
 export function clearRouteOverlays() {
   state.gRouteOverlays.forEach(item => item.setMap(null));
   state.gRouteOverlays = [];
+}
+
+function closePopup() {
+  state.sharedInfoWindow?.close();
+  state.openDriverId = null;
+  clearHighlightOverlays();
+}
+
+export function resetPickState() {
+  state.pickTarget = null;
+  document.getElementById('pick-banner')?.classList.remove('active');
+  const controls = document.getElementById('map-controls');
+  if (controls) controls.style.display = 'flex';
 }
 
 export function createGoogleMapInstance() {
@@ -40,13 +54,13 @@ export function createGoogleMapInstance() {
   state.sharedInfoWindow = new google.maps.InfoWindow();
 
   state.sharedInfoWindow.addListener('closeclick', () => {
+    state.openDriverId = null;
     clearHighlightOverlays();
   });
 
-  state.gmap.addListener('click', function(e) {
+  state.gmap.addListener('click', (e) => {
     if (!state.pickTarget) {
-      state.sharedInfoWindow.close();
-      clearHighlightOverlays();
+      closePopup();
       return;
     }
     const lat = e.latLng.lat().toFixed(6);
@@ -58,13 +72,13 @@ export function createGoogleMapInstance() {
       document.getElementById('ord-lat').value = lat;
       document.getElementById('ord-lng').value = lng;
       document.getElementById('geo-suggestions').classList.remove('open');
-      document.getElementById('ord-coords-status').innerHTML = `<span style="color:#059669;font-weight:600;">✅ Точка выбрана: ${lat}, ${lng}</span>`;
+      document.getElementById('ord-coords-status').textContent = `✅ Точка выбрана: ${lat}, ${lng}`;
       if (!document.getElementById('ord-address').value.trim()) {
         document.getElementById('ord-address').value = `Точка на карте (${lat}, ${lng})`;
       }
     }
 
-    if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+    haptic('success');
     cancelPickMode();
   });
 
@@ -80,7 +94,7 @@ export function renderWarehousesOnMap() {
   state.gWhMarkers.forEach(m => m.setMap(null));
   state.gWhMarkers = [];
 
-  state.warehouses.forEach(w => {
+  state.warehouses.filter(w => isValidLatLng(w.lat, w.lng)).forEach(w => {
     const marker = new google.maps.Marker({
       position: { lat: w.lat, lng: w.lng },
       map: state.gmap,
@@ -95,17 +109,18 @@ export function renderWarehousesOnMap() {
       }
     });
 
-    const safeWhPhone = normalizeUaPhone(w.phone).replace(/'/g, "\\'");
+    const phone = normalizeUaPhone(w.phone);
     const popupHtml = `
       <div style="color:#111827 !important; font-size:13px; max-width:235px; line-height:1.35;">
-        <div style="font-weight:700; color:#111827 !important;">🏭 ${w.name}</div>
-        ${w.note ? `<div style="color:#b45309 !important; font-weight:600; margin-top:3px;">🔑 ${w.note}</div>` : ''}
-        ${w.phone ? `<div style="margin-top:4px; color:#111827 !important;">📞 <span style="user-select:all;-webkit-user-select:all;font-weight:600;color:#111827 !important;">${w.phone}</span> ${safeWhPhone ? `<button type="button" onclick="window.openTelegramChat('${safeWhPhone}')" style="margin-left:4px;padding:2px 6px;border:none;border-radius:5px;background:#0ea5e9;color:#fff !important;font-size:11px;cursor:pointer;">✈️</button>` : ''}</div>` : ''}
-        <button type="button" onclick="window.openExternalNav(${w.lat}, ${w.lng})" style="margin-top:7px;padding:5px 9px;border:none;border-radius:6px;background:#2563eb;color:#fff !important;font-size:12px;font-weight:600;cursor:pointer;">🧭 Поехать</button>
-      </div>
-    `;
+        <div style="font-weight:700; color:#111827 !important;">🏭 ${esc(w.name)}</div>
+        ${w.note ? `<div style="color:#b45309 !important; font-weight:600; margin-top:3px;">🔑 ${esc(w.note)}</div>` : ''}
+        ${w.phone ? `<div style="margin-top:4px; color:#111827 !important;">📞 <span style="user-select:all;font-weight:600;color:#111827 !important;">${esc(w.phone)}</span> ${phone ? `<button type="button" data-act="openChat" data-phone="${esc(phone)}" style="margin-left:4px;padding:2px 6px;border:none;border-radius:5px;background:#0ea5e9;color:#fff !important;font-size:11px;cursor:pointer;">✈️</button>` : ''}</div>` : ''}
+        <button type="button" data-act="openNav" data-lat="${esc(w.lat)}" data-lng="${esc(w.lng)}" style="margin-top:7px;padding:5px 9px;border:none;border-radius:6px;background:#2563eb;color:#fff !important;font-size:12px;font-weight:600;cursor:pointer;">🧭 Поехать</button>
+      </div>`;
+
     marker.addListener('click', () => {
       clearHighlightOverlays();
+      state.openDriverId = null;
       state.sharedInfoWindow.setContent(popupHtml);
       state.sharedInfoWindow.open(state.gmap, marker);
     });
@@ -119,34 +134,22 @@ function drawDriverRadiusAndHighlights(driver, radiusKm, matchedWarehouses, next
 
   const center = { lat: driver.lat, lng: driver.lng };
 
-  const circle = new google.maps.Circle({
-    strokeColor: '#2563eb',
-    strokeOpacity: 0.45,
-    strokeWeight: 1.5,
-    fillColor: '#2563eb',
-    fillOpacity: 0.08,
-    map: state.gmap,
-    center,
-    radius: radiusKm * 1000,
-    clickable: false
-  });
-  state.gHighlightOverlays.push(circle);
+  state.gHighlightOverlays.push(new google.maps.Circle({
+    strokeColor: '#2563eb', strokeOpacity: 0.45, strokeWeight: 1.5,
+    fillColor: '#2563eb', fillOpacity: 0.08,
+    map: state.gmap, center, radius: radiusKm * 1000, clickable: false
+  }));
 
   if (nextTarget) {
-    const targetLine = new google.maps.Polyline({
+    state.gHighlightOverlays.push(new google.maps.Polyline({
       path: [center, { lat: nextTarget.lat, lng: nextTarget.lng }],
-      geodesic: true,
-      strokeColor: '#10b981',
-      strokeOpacity: 0.65,
-      strokeWeight: 3,
-      map: state.gmap,
-      clickable: false
-    });
-    state.gHighlightOverlays.push(targetLine);
+      geodesic: true, strokeColor: '#10b981', strokeOpacity: 0.65, strokeWeight: 3,
+      map: state.gmap, clickable: false
+    }));
   }
 
   matchedWarehouses.forEach(w => {
-    const ring = new google.maps.Marker({
+    state.gHighlightOverlays.push(new google.maps.Marker({
       position: { lat: w.lat, lng: w.lng },
       map: state.gmap,
       icon: {
@@ -159,21 +162,14 @@ function drawDriverRadiusAndHighlights(driver, radiusKm, matchedWarehouses, next
       },
       clickable: false,
       zIndex: 850
-    });
-    state.gHighlightOverlays.push(ring);
+    }));
   });
 }
 
-export function buildDriverPopupHtml(driver) {
-  const effectiveRadius = getEffectiveRadiusKm();
-  const updatedTime = new Date(driver.updated_at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  const { list, nextTarget } = findEnRouteWarehouses(driver.lat, driver.lng, effectiveRadius);
-
-  drawDriverRadiusAndHighlights(driver, effectiveRadius, list, nextTarget);
-
+function driverPopupHtml(driver, list, nextTarget, radius) {
   const targetBlock = nextTarget
-    ? `<div style="font-size:11px; color:#059669 !important; background:#10b98115; padding:4px 7px; border-radius:6px; margin-top:5px;">🎯 Следующая точка: <b style="color:#059669 !important;">${nextTarget.title}</b></div>`
-    : `<div style="font-size:11px; color:#6b7280 !important; margin-top:4px;">Активных точек маршрута пока нет — показаны все базы рядом</div>`;
+    ? `<div style="font-size:11px; color:#059669 !important; background:#10b98115; padding:4px 7px; border-radius:6px; margin-top:5px;">🎯 Следующая точка: <b style="color:#059669 !important;">${esc(nextTarget.title)}</b></div>`
+    : '<div style="font-size:11px; color:#6b7280 !important; margin-top:4px;">Активных точек маршрута пока нет — показаны все базы рядом</div>';
 
   const listHtml = list.length > 0
     ? list.map(w => {
@@ -183,34 +179,46 @@ export function buildDriverPopupHtml(driver) {
         return `
           <div style="padding:6px 0; border-bottom:1px solid #e5e7eb; display:flex; justify-content:space-between; align-items:center; gap:6px;">
             <div style="flex:1; min-width:0;">
-              <div style="font-weight:600; font-size:12px; color:#111827 !important; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">🏭 ${w.name}</div>
-              <div style="font-size:11px; color:#4b5563 !important;">${w.distFromDriver.toFixed(1)} км • <span style="color:#d97706 !important; font-weight:600;">${detourText}</span></div>
+              <div style="font-weight:600; font-size:12px; color:#111827 !important; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">🏭 ${esc(w.name)}</div>
+              <div style="font-size:11px; color:#4b5563 !important;">${w.distFromDriver.toFixed(1)} км • <span style="color:#d97706 !important; font-weight:600;">${esc(detourText)}</span></div>
             </div>
-            <button type="button" onclick="window.createOrderFromEnRouteWarehouse(${w.id})" style="padding:4px 7px; border:none; border-radius:6px; background:#2563eb; color:#fff !important; font-size:11px; font-weight:600; cursor:pointer; white-space:nowrap;">+ Заказ</button>
-          </div>
-        `;
+            <button type="button" data-act="orderFromWh" data-id="${Number(w.id)}" style="padding:4px 7px; border:none; border-radius:6px; background:#2563eb; color:#fff !important; font-size:11px; font-weight:600; cursor:pointer; white-space:nowrap;">+ Заказ</button>
+          </div>`;
       }).join('')
-    : `<div style="font-size:12px; color:#6b7280 !important; padding:8px 0;">В радиусе ${effectiveRadius} км по пути складов нет.</div>`;
+    : `<div style="font-size:12px; color:#6b7280 !important; padding:8px 0;">В радиусе ${esc(radius)} км по пути складов нет.</div>`;
 
   return `
     <div style="color:#111827 !important; font-size:13px; width:265px; max-width:78vw;">
       <div style="display:flex; justify-content:space-between; align-items:center;">
-        <b style="color:#111827 !important;">🚚 ${driver.driver_name}</b>
-        <span style="font-size:11px; color:#059669 !important; font-weight:600;">${driver.speed || 0} км/ч</span>
+        <b style="color:#111827 !important;">🚚 ${esc(driver.driver_name)}</b>
+        <span style="font-size:11px; color:#059669 !important; font-weight:600;">${esc(driver.speed || 0)} км/ч</span>
       </div>
-      <div style="font-size:11px; color:#6b7280 !important;">Обновлено в ${updatedTime}</div>
+      <div style="font-size:11px; color:#6b7280 !important;">Обновлено в ${esc(formatTime(driver.updated_at))}</div>
       ${targetBlock}
-
       <div style="display:flex; justify-content:space-between; align-items:center; margin-top:8px; padding-top:6px; border-top:1px solid #e5e7eb;">
         <span style="font-size:11px; font-weight:700; color:#374151 !important;">Склады по пути (${list.length}):</span>
-        <span style="font-size:11px; font-weight:700; color:#2563eb !important;">радиус ${effectiveRadius} км</span>
+        <span style="font-size:11px; font-weight:700; color:#2563eb !important;">радиус ${esc(radius)} км</span>
       </div>
+      <div style="max-height:175px; overflow-y:auto; margin-top:4px;">${listHtml}</div>
+    </div>`;
+}
 
-      <div style="max-height:175px; overflow-y:auto; margin-top:4px;">
-        ${listHtml}
-      </div>
-    </div>
-  `;
+/** Показывает попап водителя и подсветку его радиуса. marker нужен только при открытии по клику. */
+export function showDriverPopup(driver, marker = null) {
+  if (!state.gmap || !state.sharedInfoWindow) return;
+  const radius = getEffectiveRadiusKm();
+  const { list, nextTarget } = findEnRouteWarehouses(driver, radius);
+  state.openDriverId = Number(driver.driver_id);
+  drawDriverRadiusAndHighlights(driver, radius, list, nextTarget);
+  state.sharedInfoWindow.setContent(driverPopupHtml(driver, list, nextTarget, radius));
+  if (marker) state.sharedInfoWindow.open(state.gmap, marker);
+}
+
+/** Обновляет открытый попап водителя (например, после смены радиуса). */
+export function refreshOpenDriverPopup() {
+  if (state.openDriverId === null) return;
+  const driver = state.driverLocations.find(d => Number(d.driver_id) === Number(state.openDriverId));
+  if (driver) showDriverPopup(driver, null);
 }
 
 export function renderDriversOnMap() {
@@ -218,8 +226,7 @@ export function renderDriversOnMap() {
   state.gDriverMarkers.forEach(m => m.setMap(null));
   state.gDriverMarkers = [];
 
-  state.driverLocations.forEach(d => {
-    if (!d.is_online) return;
+  state.driverLocations.filter(d => isDriverOnline(d) && isValidLatLng(d.lat, d.lng)).forEach(d => {
     const marker = new google.maps.Marker({
       position: { lat: d.lat, lng: d.lng },
       map: state.gmap,
@@ -227,16 +234,46 @@ export function renderDriversOnMap() {
       label: { text: '🚚', fontSize: '22px' },
       zIndex: 999
     });
-    marker.addListener('click', () => {
-      state.sharedInfoWindow.setContent(buildDriverPopupHtml(d));
-      state.sharedInfoWindow.open(state.gmap, marker);
-    });
+    marker.addListener('click', () => showDriverPopup(d, marker));
     state.gDriverMarkers.push(marker);
   });
 }
 
+async function fetchOsrmRoute(points) {
+  const coords = points.map(p => `${p.lng},${p.lat}`).join(';');
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const res = await fetch(
+      `https://router.project-osrm.org/route/v1/driving/${coords}?overview=full&geometries=geojson`,
+      { signal: controller.signal }
+    );
+    const data = await res.json();
+    if (data.code !== 'Ok' || !data.routes?.length) return null;
+    const route = data.routes[0];
+    return {
+      path: route.geometry.coordinates.map(c => ({ lat: c[1], lng: c[0] })),
+      distKm: route.distance / 1000,
+      durMin: Math.round(route.duration / 60)
+    };
+  } catch (e) {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function straightLineRoute(points) {
+  let distKm = 0;
+  for (let i = 0; i < points.length - 1; i++) {
+    distKm += haversineDist(points[i].lat, points[i].lng, points[i + 1].lat, points[i + 1].lng) * 1.25;
+  }
+  return { path: points, distKm, durMin: Math.round(distKm * 1.8), approximate: true };
+}
+
 export async function drawRouteOnMapAndList(startPos, steps, fitMap = true) {
   clearRouteOverlays();
+  const valid = steps.filter(s => isValidLatLng(s.lat, s.lng));
   const bounds = state.gmap ? new google.maps.LatLngBounds() : null;
 
   if (state.gmap) {
@@ -250,113 +287,96 @@ export async function drawRouteOnMapAndList(startPos, steps, fitMap = true) {
       zIndex: 500
     });
     startMarker.addListener('click', () => {
-      state.sharedInfoWindow.setContent(`<div style="color:#111827 !important; font-size:13px;"><b>Старт:</b> ${startPos.label}</div>`);
+      state.sharedInfoWindow.setContent(`<div style="color:#111827 !important; font-size:13px;"><b>Старт:</b> ${esc(startPos.label || '')}</div>`);
       state.sharedInfoWindow.open(state.gmap, startMarker);
     });
     state.gRouteOverlays.push(startMarker);
   }
 
-  const coordsList = [`${startPos.lng},${startPos.lat}`];
-  steps.forEach((st, idx) => {
-    coordsList.push(`${st.lng},${st.lat}`);
-    if (state.gmap) {
-      const pos = { lat: st.lat, lng: st.lng };
-      bounds.extend(pos);
-      const isFinish = st.type === 'finish';
-      const fillColor = isFinish ? '#f59e0b' : (st.type === 'warehouse' ? '#2563eb' : '#10b981');
-      const m = new google.maps.Marker({
-        position: pos,
-        map: state.gmap,
-        label: { text: isFinish ? '🏁' : String(idx + 1), color: '#ffffff', fontWeight: 'bold', fontSize: '12px' },
-        icon: {
-          path: google.maps.SymbolPath.CIRCLE,
-          scale: 14,
-          fillColor,
-          fillOpacity: st.done ? 0.45 : 1,
-          strokeColor: '#ffffff',
-          strokeWeight: 2
-        },
-        zIndex: 600 + idx
-      });
-      m.addListener('click', () => {
-        clearHighlightOverlays();
-        const normPhone = normalizeUaPhone(st.phone);
-        const safePhone = normPhone.replace(/'/g, "\\'");
-        const mgrBlock = st.managerName ? `<div style="margin-top:3px; color:#2563eb !important; font-weight:600; font-size:12px;">💼 Менеджер: ${st.managerName}</div>` : '';
-        const extraNote = st.note ? `<div style="margin-top:4px; color:#b45309 !important; font-weight:600;">🔑 ${st.note}</div>` : '';
-        const phoneBlock = normPhone
-          ? `<div style="margin-top:4px; color:#111827 !important;">📞 <b style="color:#111827 !important;">${normPhone}</b> <button type="button" onclick="window.openTelegramChat('${safePhone}')" style="margin-left:4px; padding:2px 6px; border:none; border-radius:5px; background:#0ea5e9; color:#fff !important; font-size:11px; cursor:pointer;">✈️ Чат</button></div>`
-          : '';
-        state.sharedInfoWindow.setContent(`
-          <div style="color:#111827 !important; font-size:13px; max-width:240px; line-height:1.35;">
-            <div style="font-weight:700; color:#111827 !important;">${idx + 1}. ${st.title}</div>
-            ${mgrBlock}
-            <div style="color:#374151 !important; margin-top:3px;">${st.subtitle}</div>
-            ${extraNote}
-            ${phoneBlock}
-            <button type="button" onclick="window.openExternalNav(${st.lat}, ${st.lng})" style="margin-top:7px; padding:5px 9px; border:none; border-radius:6px; background:#2563eb; color:#fff !important; font-size:12px; font-weight:600; cursor:pointer;">🧭 В навигатор</button>
-          </div>
-        `);
-        state.sharedInfoWindow.open(state.gmap, m);
-      });
-      state.gRouteOverlays.push(m);
-    }
+  valid.forEach((st, idx) => {
+    if (!state.gmap) return;
+    const pos = { lat: st.lat, lng: st.lng };
+    bounds.extend(pos);
+    const isFinish = st.type === 'finish';
+    const fillColor = isFinish ? '#f59e0b' : (st.type === 'warehouse' ? '#2563eb' : '#10b981');
+    const m = new google.maps.Marker({
+      position: pos,
+      map: state.gmap,
+      label: { text: isFinish ? '🏁' : String(idx + 1), color: '#ffffff', fontWeight: 'bold', fontSize: '12px' },
+      icon: {
+        path: google.maps.SymbolPath.CIRCLE,
+        scale: 14,
+        fillColor,
+        fillOpacity: st.done ? 0.45 : 1,
+        strokeColor: '#ffffff',
+        strokeWeight: 2
+      },
+      zIndex: 600 + idx
+    });
+    m.addListener('click', () => {
+      clearHighlightOverlays();
+      state.openDriverId = null;
+      const phone = normalizeUaPhone(st.phone);
+      const mgrBlock = st.managerName ? `<div style="margin-top:3px; color:#2563eb !important; font-weight:600; font-size:12px;">💼 Менеджер: ${esc(st.managerName)}</div>` : '';
+      const extraNote = st.note ? `<div style="margin-top:4px; color:#b45309 !important; font-weight:600;">🔑 ${esc(st.note)}</div>` : '';
+      const phoneBlock = phone
+        ? `<div style="margin-top:4px; color:#111827 !important;">📞 <b style="color:#111827 !important;">${esc(phone)}</b> <button type="button" data-act="openChat" data-phone="${esc(phone)}" style="margin-left:4px; padding:2px 6px; border:none; border-radius:5px; background:#0ea5e9; color:#fff !important; font-size:11px; cursor:pointer;">✈️ Чат</button></div>`
+        : '';
+      state.sharedInfoWindow.setContent(`
+        <div style="color:#111827 !important; font-size:13px; max-width:240px; line-height:1.35;">
+          <div style="font-weight:700; color:#111827 !important;">${idx + 1}. ${esc(st.title)}</div>
+          ${mgrBlock}
+          <div style="color:#374151 !important; margin-top:3px;">${esc(st.subtitle)}</div>
+          ${extraNote}
+          ${phoneBlock}
+          <button type="button" data-act="openNav" data-lat="${esc(st.lat)}" data-lng="${esc(st.lng)}" style="margin-top:7px; padding:5px 9px; border:none; border-radius:6px; background:#2563eb; color:#fff !important; font-size:12px; font-weight:600; cursor:pointer;">🧭 В навигатор</button>
+        </div>`);
+      state.sharedInfoWindow.open(state.gmap, m);
+    });
+    state.gRouteOverlays.push(m);
   });
 
-  let distKm = 0;
-  let durMin = 0;
-  try {
-    const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${coordsList.join(';')}?overview=full&geometries=geojson`;
-    const res = await fetch(osrmUrl);
-    const data = await res.json();
-    if (data.code === 'Ok' && data.routes && data.routes.length > 0) {
-      const route = data.routes[0];
-      distKm = (route.distance / 1000).toFixed(1);
-      durMin = Math.round(route.duration / 60);
-      if (state.gmap && route.geometry && route.geometry.coordinates) {
-        const path = route.geometry.coordinates.map(c => ({ lat: c[1], lng: c[0] }));
-        const poly = new google.maps.Polyline({ path, geodesic: true, strokeColor: '#2563eb', strokeOpacity: 0.85, strokeWeight: 5, map: state.gmap });
-        state.gRouteOverlays.push(poly);
-        if (fitMap) state.gmap.fitBounds(bounds, 45);
-      }
-    } else {
-      throw new Error('OSRM fallback');
-    }
-  } catch (e) {
-    const latlngs = [{ lat: startPos.lat, lng: startPos.lng }, ...steps.map(s => ({ lat: s.lat, lng: s.lng }))];
-    for (let i = 0; i < latlngs.length - 1; i++) {
-      distKm += haversineDist(latlngs[i].lat, latlngs[i].lng, latlngs[i + 1].lat, latlngs[i + 1].lng) * 1.25;
-    }
-    distKm = distKm.toFixed(1);
-    durMin = Math.round(distKm * 1.8);
-    if (state.gmap) {
-      const poly = new google.maps.Polyline({ path: latlngs, geodesic: true, strokeColor: '#2563eb', strokeOpacity: 0.75, strokeWeight: 4, map: state.gmap });
-      state.gRouteOverlays.push(poly);
-      if (fitMap) state.gmap.fitBounds(bounds, 45);
-    }
+  const points = [{ lat: startPos.lat, lng: startPos.lng }, ...valid.map(s => ({ lat: s.lat, lng: s.lng }))];
+
+  // Ответ OSRM кэшируем по координатам: опрос каждые 20 с не должен дёргать сервис заново.
+  const cacheKey = points.map(p => `${p.lng},${p.lat}`).join(';');
+  let route = state.routeCache?.key === cacheKey ? state.routeCache.value : null;
+  if (!route) {
+    route = await fetchOsrmRoute(points);
+    if (route) state.routeCache = { key: cacheKey, value: route };
+    else route = straightLineRoute(points);
   }
 
-  state.activeRouteStats = `~${distKm} км • ~${durMin} мин в пути`;
-  document.getElementById('route-stats-inline').textContent = state.activeRouteStats;
-  document.getElementById('map-route-stats').textContent = state.activeRouteStats;
-  document.getElementById('route-summary-bar').classList.add('active');
-  document.getElementById('route-result-container').style.display = 'block';
-  renderRouteStepsList();
+  if (state.gmap) {
+    const poly = new google.maps.Polyline({
+      path: route.path,
+      geodesic: true,
+      strokeColor: '#2563eb',
+      strokeOpacity: route.approximate ? 0.75 : 0.85,
+      strokeWeight: route.approximate ? 4 : 5,
+      map: state.gmap
+    });
+    state.gRouteOverlays.push(poly);
+    if (fitMap) state.gmap.fitBounds(bounds, 45);
+  }
+
+  const distKm = route.distKm.toFixed(1);
+  state.activeRouteStats = `~${distKm} км • ~${route.durMin} мин в пути`;
+  const statsEl = document.getElementById('map-route-stats');
+  if (statsEl) statsEl.textContent = state.activeRouteStats;
+  renderRouteUI();
 }
 
 export function createOrderFromEnRouteWarehouse(warehouseId) {
   setTaskMode('delivery');
   state.selectedWhForOrder.clear();
   state.selectedWhForOrder.add(Number(warehouseId));
-  state.sharedInfoWindow.close();
-  clearHighlightOverlays();
+  closePopup();
   renderOrderWarehouseChips();
   switchTabCallback?.('orders');
-  const scrollArea = document.getElementById('orders-scroll');
-  if (scrollArea) scrollArea.scrollTo({ top: 0, behavior: 'smooth' });
-  const addrInput = document.getElementById('ord-address');
-  if (addrInput) addrInput.focus();
-  if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+  document.getElementById('orders-scroll')?.scrollTo({ top: 0, behavior: 'smooth' });
+  document.getElementById('ord-address')?.focus();
+  haptic('success');
 }
 
 export function toggleTraffic() {
@@ -387,9 +407,7 @@ export function startPickMode(target) {
 
 export function cancelPickMode() {
   const prev = state.pickTarget;
-  state.pickTarget = null;
-  document.getElementById('pick-banner').classList.remove('active');
-  document.getElementById('map-controls').style.display = 'flex';
+  resetPickState();
   if (prev === 'warehouse') {
     switchTabCallback?.('warehouses');
     toggleAddFormCallback?.(true);
@@ -399,9 +417,12 @@ export function cancelPickMode() {
 }
 
 export function focusPoint(lat, lng) {
+  const la = toNumber(lat);
+  const ln = toNumber(lng);
+  if (!isValidLatLng(la, ln)) return;
   switchTabCallback?.('map');
   if (state.gmap) {
-    state.gmap.setCenter({ lat, lng });
+    state.gmap.setCenter({ lat: la, lng: ln });
     state.gmap.setZoom(14);
   }
 }
