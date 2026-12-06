@@ -8,6 +8,9 @@ import {
 } from './route.js';
 import { notify } from './notify.js';
 
+// Выбирать менеджера задачи может только администратор
+const canPickManager = () => state.currentUser?.role === 'admin' || state.currentUser?.is_admin === true;
+
 export function setTaskMode(mode) {
   state.currentTaskMode = mode;
   const isPickup = mode === 'pickup';
@@ -47,8 +50,21 @@ export function setTaskMode(mode) {
 export function renderManagerSelect() {
   const select = document.getElementById('ord-manager-select');
   if (!select) return;
+  const me = state.currentUser;
+
+  if (!canPickManager()) {
+    // Менеджер и водитель создают задачи только от своего имени
+    select.innerHTML = me
+      ? `<option value="${esc(me.telegram_id)}">${esc(me.full_name)} (вы)</option>`
+      : '<option value="">—</option>';
+    select.value = me ? String(me.telegram_id) : '';
+    select.disabled = true;
+    return;
+  }
+
+  select.disabled = false;
   const managers = state.appUsers.filter(u => u.is_active !== false);
-  const currentSelected = select.value || (state.currentUser ? String(state.currentUser.telegram_id) : '');
+  const currentSelected = select.value || (me ? String(me.telegram_id) : '');
 
   if (managers.length === 0) {
     select.innerHTML = '<option value="">— Без менеджера —</option>';
@@ -62,8 +78,8 @@ export function renderManagerSelect() {
 
   if (currentSelected && Array.from(select.options).some(o => o.value === String(currentSelected))) {
     select.value = String(currentSelected);
-  } else if (state.currentUser) {
-    select.value = String(state.currentUser.telegram_id);
+  } else if (me) {
+    select.value = String(me.telegram_id);
   }
 }
 
@@ -118,7 +134,9 @@ export async function addOrder() {
   const whIds = Array.from(state.selectedWhForOrder).filter(id =>
     state.warehouses.some(w => Number(w.id) === Number(id))
   );
-  const selectedManagerId = document.getElementById('ord-manager-select')?.value || state.currentUser?.telegram_id || null;
+  const selectedManagerId = canPickManager()
+    ? (document.getElementById('ord-manager-select')?.value || state.currentUser?.telegram_id || null)
+    : (state.currentUser?.telegram_id || null);
 
   let address = '';
   let lat = null;
