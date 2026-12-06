@@ -31,6 +31,10 @@ import {
   loadRequisites, addRequisite, deleteRequisite
 } from './ui-admin.js';
 
+export function canManageRoute() {
+  return state.currentUser && (state.currentUser.role === 'driver' || state.currentUser.role === 'admin');
+}
+
 async function refreshAllSyncState() {
   await Promise.all([
     loadUsersList(),
@@ -93,6 +97,7 @@ registerMapCallbacks({
 window.switchTab = switchTab;
 window.initGoogleMap = () => createGoogleMapInstance();
 window.onDriverActionLocation = (reason, fallback) => pingDriverLocation(reason, fallback);
+window.canManageRoute = canManageRoute;
 
 window.openExternalUrl = function(url) {
   if (tg && typeof tg.openLink === 'function') tg.openLink(url);
@@ -189,18 +194,40 @@ function applyRoleUI() {
   const roleNames = { admin: '👑 Админ', driver: '🚚 Водитель', manager: '💼 Менеджер' };
   document.getElementById('db-status-badge').textContent = roleNames[state.currentUser.role] || state.currentUser.role;
 
+  const isDriverOrAdmin = canManageRoute();
+
   const adminTab = document.getElementById('tab-admin');
   if (adminTab) {
     adminTab.style.display = state.currentUser.role === 'admin' ? 'flex' : 'none';
   }
 
-  const canBroadcast = state.currentUser.role === 'driver' || state.currentUser.role === 'admin';
   const gpsBar = document.getElementById('gps-broadcast-bar');
-  if (gpsBar) gpsBar.style.display = canBroadcast ? 'flex' : 'none';
+  if (gpsBar) gpsBar.style.display = isDriverOrAdmin ? 'flex' : 'none';
 
   const radiusCard = document.getElementById('driver-radius-card');
-  if (radiusCard) radiusCard.style.display = canBroadcast ? 'block' : 'none';
+  if (radiusCard) radiusCard.style.display = isDriverOrAdmin ? 'block' : 'none';
   updateDriverRadiusUI();
+
+  // Скрываем водительский планировщик маршрута и массовую очистку для менеджера
+  const buildRouteBlock = document.getElementById('build-route-block');
+  if (buildRouteBlock && !isDriverOrAdmin) {
+    buildRouteBlock.style.display = 'none';
+  }
+
+  const routeResultContainer = document.getElementById('route-result-container');
+  if (routeResultContainer && !isDriverOrAdmin) {
+    routeResultContainer.style.display = 'none';
+  }
+
+  const routeSummaryBar = document.getElementById('route-summary-bar');
+  if (routeSummaryBar && !isDriverOrAdmin) {
+    routeSummaryBar.style.display = 'none';
+  }
+
+  const clearOrdersBtn = document.getElementById('clear-orders-btn');
+  if (clearOrdersBtn && !isDriverOrAdmin) {
+    clearOrdersBtn.style.display = 'none';
+  }
 
   const whFormToggle = document.getElementById('form-title');
   if (whFormToggle) {
@@ -243,7 +270,7 @@ async function initAuthAndData() {
 
     await refreshAllSyncState();
 
-    if (state.currentUser.role === 'driver' || state.currentUser.role === 'admin') {
+    if (canManageRoute()) {
       pingDriverLocation('открытие');
     }
 
