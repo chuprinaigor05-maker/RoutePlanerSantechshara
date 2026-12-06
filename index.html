@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Маршрутизатор доставок v2.8</title>
+  <title>Маршрутизатор доставок v2.9</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <link rel="stylesheet" href="./css/style.css">
 </head>
 <body>
 
   <div class="header">
-    <h1>🚚 Маршрутизатор v2.8</h1>
+    <h1>🚚 Маршрутизатор v2.9</h1>
     <div class="header-badges">
       <span class="badge badge-amber" id="db-status-badge">Загрузка...</span>
       <span class="badge badge-blue" id="orders-count">Задач: 0</span>
@@ -58,6 +58,11 @@
         <div style="display:flex; gap:6px; margin-bottom:12px;">
           <button type="button" id="mode-delivery-btn" class="btn btn-primary" style="padding:8px; font-size:12px;" onclick="window.setTaskMode('delivery')">🏠 Доставка клиенту</button>
           <button type="button" id="mode-pickup-btn" class="btn btn-outline" style="padding:8px; font-size:12px;" onclick="window.setTaskMode('pickup')">🏭 Забор со склада (на завтра)</button>
+        </div>
+
+        <div class="input-group">
+          <label>💼 Менеджер заказа</label>
+          <select id="ord-manager-select"></select>
         </div>
         
         <div class="input-group" id="client-address-group">
@@ -275,7 +280,7 @@
     </button>
   </div>
 
-  <script type="module" src="./js/app.js?v=280"></script>
+  <script type="module" src="./js/app.js?v=290"></script>
   <script async defer src="https://maps.googleapis.com/maps/api/js?key=AIzaSyDD7_sEBPN1Lc3m6uGGIecmgvWyT-Io4fg&language=ru&region=UA&callback=initGoogleMap"></script>
 </body>
 </html>
