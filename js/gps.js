@@ -104,10 +104,6 @@ async function writeLocationToSupabase(lat, lng, speedMs = 0, reasonLabel = '') 
   }
 }
 
-/**
- * Разово получает текущую геопозицию и отправляет в Supabase.
- * Если GPS не ответил за таймаут и переданы fallbackCoords — использует их.
- */
 export async function pingDriverLocation(reasonLabel = '', fallbackCoords = null) {
   if (!state.currentUser || (state.currentUser.role !== 'driver' && state.currentUser.role !== 'admin')) {
     return;
