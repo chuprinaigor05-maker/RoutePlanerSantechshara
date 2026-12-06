@@ -289,6 +289,7 @@ export async function buildOptimalRoute() {
 export async function toggleStepDone(idx) {
   const st = state.builtRouteSteps[idx];
   if (!st) return;
+  const wasDone = st.done;
   st.done = !st.done;
   if (st.orderId) {
     await sbRest(`orders?id=eq.${st.orderId}`, {
@@ -302,6 +303,10 @@ export async function toggleStepDone(idx) {
     await mapRedrawCallback(state.activeRouteStart, state.builtRouteSteps, false);
   }
   await syncRouteToCloud();
+
+  if (!wasDone && st.done) {
+    window.onDriverActionLocation?.('шаг выполнен', { lat: st.lat, lng: st.lng });
+  }
 }
 
 export function renderRouteStepsList() {
