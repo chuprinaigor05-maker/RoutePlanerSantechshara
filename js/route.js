@@ -87,6 +87,7 @@ export function hydrateSharedRouteFromDrivers() {
     document.getElementById('route-summary-bar').classList.remove('active');
   }
 }
+
 function getStartCoordinates() {
   return new Promise((resolve) => {
     const val = document.getElementById('start-point-select').value;
