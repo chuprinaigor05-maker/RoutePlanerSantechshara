@@ -6,6 +6,7 @@ import { esc, normalizeUaPhone, toNumber, isValidLatLng } from './utils.js';
 import {
   pruneRouteToOrders, commitRouteChange, clearAllRoutes
 } from './route.js';
+import { notify } from './notify.js';
 
 export function setTaskMode(mode) {
   state.currentTaskMode = mode;
@@ -150,6 +151,9 @@ export async function addOrder() {
     }
   }
 
+  const urgentEl = document.getElementById('ord-urgent');
+  const isUrgent = urgentEl?.checked === true;
+
   const btn = document.getElementById('add-order-submit-btn');
   btn.disabled = true;
   btn.textContent = 'Сохранение...';
@@ -173,7 +177,9 @@ export async function addOrder() {
     if (inserted && inserted[0]) {
       state.orders.push(inserted[0]);
       renderOrdersList();
+      if (isUrgent) notify('urgent', inserted[0].id, state.currentUser?.telegram_id);
     }
+    if (urgentEl) urgentEl.checked = false;
 
     document.getElementById('ord-address').value = '';
     document.getElementById('ord-phone').value = '';
