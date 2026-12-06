@@ -1,14 +1,11 @@
-import { CONFIG } from './config.js';
 import {
-  state, tg, sbRest, PICKUP_MARKER,
-  isPickupOnlyTask, getManagerDisplayName, normalizeUaPhone
+  state, sbRest, haptic, isPickupOnlyTask, getManagerDisplayName,
+  canManageRoute, copyToClipboard, openTelegramChat
 } from './state.js';
-
-let clearMapOverlaysCallback = null;
-
-export function registerOrderCallbacks({ onClearMapOverlays }) {
-  clearMapOverlaysCallback = onClearMapOverlays;
-}
+import { esc, normalizeUaPhone, toNumber, isValidLatLng } from './utils.js';
+import {
+  pruneRouteToOrders, commitRouteChange, clearAllRoutes
+} from './route.js';
 
 export function setTaskMode(mode) {
   state.currentTaskMode = mode;
@@ -43,7 +40,7 @@ export function setTaskMode(mode) {
     if (submitBtn) submitBtn.textContent = 'Добавить заказ в базу';
   }
 
-  if (tg.HapticFeedback) tg.HapticFeedback.selectionChanged();
+  haptic('select');
 }
 
 export function renderManagerSelect() {
@@ -53,12 +50,13 @@ export function renderManagerSelect() {
   const currentSelected = select.value || (state.currentUser ? String(state.currentUser.telegram_id) : '');
 
   if (managers.length === 0) {
-    select.innerHTML = `<option value="">— Без менеджера —</option>`;
+    select.innerHTML = '<option value="">— Без менеджера —</option>';
     return;
   }
 
+  const roleLabel = { admin: 'Админ', driver: 'Водитель', manager: 'Менеджер' };
   select.innerHTML = managers.map(m =>
-    `<option value="${m.telegram_id}">${m.full_name} (${m.role === 'admin' ? 'Админ' : m.role === 'driver' ? 'Водитель' : 'Менеджер'})</option>`
+    `<option value="${esc(m.telegram_id)}">${esc(m.full_name)} (${roleLabel[m.role] || 'Менеджер'})</option>`
   ).join('');
 
   if (currentSelected && Array.from(select.options).some(o => o.value === String(currentSelected))) {
@@ -90,34 +88,34 @@ export function renderOrderWarehouseChips() {
     const idNum = Number(w.id);
     const active = state.selectedWhForOrder.has(idNum);
     return `
-      <button type="button" class="wh-chip ${active ? 'selected' : ''}" onclick="window.toggleOrderWarehouse(${idNum})">
-        ${active ? '✅' : '🏭'} ${w.name}
-      </button>
-    `;
+      <button type="button" class="wh-chip ${active ? 'selected' : ''}" data-act="toggleWh" data-id="${idNum}">
+        ${active ? '✅' : '🏭'} ${esc(w.name)}
+      </button>`;
   }).join('');
 }
 
 export function toggleOrderWarehouse(whId) {
   const num = Number(whId);
-  if (state.selectedWhForOrder.has(num)) {
-    state.selectedWhForOrder.delete(num);
-  } else {
-    state.selectedWhForOrder.add(num);
-  }
+  if (state.selectedWhForOrder.has(num)) state.selectedWhForOrder.delete(num);
+  else state.selectedWhForOrder.add(num);
   renderOrderWarehouseChips();
-  if (tg.HapticFeedback) tg.HapticFeedback.selectionChanged();
+  haptic('select');
 }
 
 export async function loadOrders() {
   const data = await sbRest('orders?select=*&order=created_at.asc');
   state.orders = data || [];
+  // Если в маршруте остались задачи, которых уже нет (удалены на другом устройстве) — убираем их.
+  if (pruneRouteToOrders()) await commitRouteChange().catch(() => {});
   renderOrdersList();
 }
 
 export async function addOrder() {
   const isPickup = state.currentTaskMode === 'pickup';
   const note = document.getElementById('ord-note').value.trim();
-  const whIds = Array.from(state.selectedWhForOrder);
+  const whIds = Array.from(state.selectedWhForOrder).filter(id =>
+    state.warehouses.some(w => Number(w.id) === Number(id))
+  );
   const selectedManagerId = document.getElementById('ord-manager-select')?.value || state.currentUser?.telegram_id || null;
 
   let address = '';
@@ -130,25 +128,22 @@ export async function addOrder() {
       alert('Выбери хотя бы один склад, с которого нужно забрать товар на завтра.');
       return;
     }
-    const whNames = whIds
-      .map(id => state.warehouses.find(w => Number(w.id) === Number(id))?.name)
-      .filter(Boolean);
+    const whNames = whIds.map(id => state.warehouses.find(w => Number(w.id) === Number(id)).name);
     address = `📦 Забор со склада: ${whNames.join(', ')}`;
     const firstWh = state.warehouses.find(w => Number(w.id) === Number(whIds[0]));
-    lat = firstWh ? firstWh.lat : CONFIG.DEFAULT_START.lat;
-    lng = firstWh ? firstWh.lng : CONFIG.DEFAULT_START.lng;
-    phone = '';
+    lat = firstWh.lat;
+    lng = firstWh.lng;
   } else {
     address = document.getElementById('ord-address').value.trim();
     phone = document.getElementById('ord-phone').value.trim();
-    lat = parseFloat(document.getElementById('ord-lat').value);
-    lng = parseFloat(document.getElementById('ord-lng').value);
+    lat = toNumber(document.getElementById('ord-lat').value);
+    lng = toNumber(document.getElementById('ord-lng').value);
 
     if (!address) {
       alert('Введи адрес клиента.');
       return;
     }
-    if (isNaN(lat) || isNaN(lng)) {
+    if (!isValidLatLng(lat, lng)) {
       alert('Сначала нажми «🔍 Найти» и выбери адрес из списка или укажи точку на карте «📍».');
       return;
     }
@@ -164,7 +159,7 @@ export async function addOrder() {
       headers: { 'Prefer': 'return=representation' },
       body: JSON.stringify([{
         address,
-        client_phone: phone || null,
+        client_phone: normalizeUaPhone(phone) || null,
         note: note || (isPickup ? 'Забрать на завтра' : null),
         lat,
         lng,
@@ -188,7 +183,7 @@ export async function addOrder() {
     state.selectedWhForOrder.clear();
     renderOrderWarehouseChips();
 
-    if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+    haptic('success');
   } catch (err) {
     alert('Ошибка добавления задачи: ' + err.message);
   } finally {
@@ -201,19 +196,16 @@ export function renderOrdersList() {
   const listEl = document.getElementById('orders-list');
   const countBadge = document.getElementById('orders-count');
   const listCount = document.getElementById('ord-list-count');
-  const canRoute = window.canManageRoute ? window.canManageRoute() : true;
+  const canRoute = canManageRoute();
   const buildBlock = document.getElementById('build-route-block');
   const clearBtn = document.getElementById('clear-orders-btn');
 
   if (countBadge) countBadge.textContent = `Задач: ${state.orders.length}`;
   if (listCount) listCount.textContent = state.orders.length;
-  if (clearBtn) {
-    clearBtn.style.display = (canRoute && state.orders.length > 0) ? 'inline-block' : 'none';
-  }
-  if (buildBlock) {
-    buildBlock.style.display = (canRoute && state.orders.length > 0) ? 'block' : 'none';
-  }
+  if (clearBtn) clearBtn.style.display = (canRoute && state.orders.length > 0) ? 'inline-block' : 'none';
+  if (buildBlock) buildBlock.style.display = (canRoute && state.orders.length > 0) ? 'block' : 'none';
 
+  if (!listEl) return;
   if (state.orders.length === 0) {
     listEl.innerHTML = '<div class="empty-state">Задач на сегодня пока нет.<br>Добавь доставку клиенту или забор со склада.</div>';
     return;
@@ -225,27 +217,25 @@ export function renderOrdersList() {
       .map(id => state.warehouses.find(w => Number(w.id) === Number(id))?.name)
       .filter(Boolean);
     const isDone = o.status === 'delivered';
-    const normPhone = normalizeUaPhone(o.client_phone);
-    const safePhone = normPhone.replace(/'/g, "\\'");
+    const phone = normalizeUaPhone(o.client_phone);
     const mgrName = getManagerDisplayName(o.manager_id);
 
     const managerBadge = mgrName
-      ? `<span style="display:inline-block; background:#eff6ff; color:#1d4ed8; font-size:11px; font-weight:600; padding:2px 7px; border-radius:6px; margin-top:4px; margin-right:4px;">💼 ${mgrName}</span>`
+      ? `<span style="display:inline-block; background:#eff6ff; color:#1d4ed8; font-size:11px; font-weight:600; padding:2px 7px; border-radius:6px; margin-top:4px; margin-right:4px;">💼 ${esc(mgrName)}</span>`
       : '';
 
     const typeBadge = isPickup
-      ? `<span style="display:inline-block; background:#fef3c7; color:#b45309; font-size:11px; font-weight:700; padding:2px 7px; border-radius:6px; margin-top:4px;">📦 Забор на завтра</span>`
-      : `<span style="display:inline-block; background:#ecfdf5; color:#047857; font-size:11px; font-weight:700; padding:2px 7px; border-radius:6px; margin-top:4px;">🏠 Доставка</span>`;
+      ? '<span style="display:inline-block; background:#fef3c7; color:#b45309; font-size:11px; font-weight:700; padding:2px 7px; border-radius:6px; margin-top:4px;">📦 Забор на завтра</span>'
+      : '<span style="display:inline-block; background:#ecfdf5; color:#047857; font-size:11px; font-weight:700; padding:2px 7px; border-radius:6px; margin-top:4px;">🏠 Доставка</span>';
 
     const displayTitle = isPickup
       ? `Забор со склада: ${whNames.join(', ') || 'Склад'}`
-      : o.address;
+      : (o.address || '');
 
     const clientActions = !isPickup
       ? `
-        ${normPhone ? `<button type="button" class="wh-btn wh-btn-map" onclick="window.openTelegramChat('${safePhone}')">✈️ Чат (${normPhone})</button>` : ''}
-        <button type="button" class="wh-btn wh-btn-edit" onclick="window.openRequisitesModal('${safePhone}')">💳 Реквизиты</button>
-      `
+        ${phone ? `<button type="button" class="wh-btn wh-btn-map" data-act="openChat" data-phone="${esc(phone)}">✈️ Чат (${esc(phone)})</button>` : ''}
+        <button type="button" class="wh-btn wh-btn-edit" data-act="openReq" data-phone="${esc(phone)}">💳 Реквизиты</button>`
       : '';
 
     return `
@@ -253,71 +243,72 @@ export function renderOrdersList() {
         <div class="order-top">
           <div class="order-num">${idx + 1}</div>
           <div style="flex:1; min-width:0;">
-            <div class="order-address">${displayTitle}</div>
+            <div class="order-address">${esc(displayTitle)}</div>
             <div>${typeBadge}${managerBadge}</div>
-            ${o.note ? `<div class="order-note">📝 ${o.note}</div>` : ''}
-            ${whNames.length > 0 ? `<div class="order-whs">🏭 Склады: ${whNames.join(', ')}</div>` : ''}
+            ${o.note ? `<div class="order-note">📝 ${esc(o.note)}</div>` : ''}
+            ${whNames.length > 0 ? `<div class="order-whs">🏭 Склады: ${esc(whNames.join(', '))}</div>` : ''}
             <div class="order-actions">
-              <button type="button" class="wh-btn ${isDone ? 'wh-btn-edit' : 'wh-btn-map'}" onclick="window.toggleOrderDelivered(${o.id}, ${!isDone})">${isDone ? '↩️ В работу' : '✅ Выполнено'}</button>
+              <button type="button" class="wh-btn ${isDone ? 'wh-btn-edit' : 'wh-btn-map'}" data-act="toggleOrder" data-id="${Number(o.id)}" data-next="${isDone ? '0' : '1'}">${isDone ? '↩️ В работу' : '✅ Выполнено'}</button>
               ${clientActions}
-              <button type="button" class="wh-btn wh-btn-del" onclick="window.deleteOrder(${o.id})">🗑</button>
+              <button type="button" class="wh-btn wh-btn-del" data-act="deleteOrder" data-id="${Number(o.id)}">🗑</button>
             </div>
           </div>
         </div>
-      </div>
-    `;
+      </div>`;
   }).join('');
 }
 
 export async function toggleOrderDelivered(orderId, markDelivered) {
   try {
-    await sbRest(`orders?id=eq.${orderId}`, {
+    await sbRest(`orders?id=eq.${Number(orderId)}`, {
       method: 'PATCH',
       body: JSON.stringify({ status: markDelivered ? 'delivered' : 'new' })
     });
     const target = state.orders.find(o => Number(o.id) === Number(orderId));
     if (target) target.status = markDelivered ? 'delivered' : 'new';
     renderOrdersList();
-    if (tg.HapticFeedback) tg.HapticFeedback.impactOccurred('light');
+    haptic('light');
   } catch (err) {
     alert('Ошибка обновления статуса: ' + err.message);
   }
 }
 
 export async function deleteOrder(orderId) {
+  if (!confirm('Удалить эту задачу?')) return;
   try {
-    await sbRest(`orders?id=eq.${orderId}`, { method: 'DELETE' });
+    await sbRest(`orders?id=eq.${Number(orderId)}`, { method: 'DELETE' });
     state.orders = state.orders.filter(o => Number(o.id) !== Number(orderId));
     renderOrdersList();
-    if (tg.HapticFeedback) tg.HapticFeedback.impactOccurred('medium');
+    if (pruneRouteToOrders()) {
+      await commitRouteChange();
+      alert('Задача удалена из маршрута. Пересчитай маршрут, чтобы обновить номера точек.');
+    }
+    haptic('medium');
   } catch (err) {
     alert('Ошибка удаления задачи: ' + err.message);
   }
 }
 
 export async function clearAllOrders() {
-  if (!confirm('Удалить все задачи на сегодня?')) return;
+  if (!canManageRoute()) return;
+  if (!confirm('Удалить все задачи на сегодня и сбросить маршрут у всех водителей?')) return;
   try {
     await sbRest('orders?id=gt.0', { method: 'DELETE' });
     state.orders = [];
-    state.builtRouteSteps = [];
-    state.activeRouteStart = null;
-    state.activeRouteStats = '';
-    clearMapOverlaysCallback?.();
-    document.getElementById('route-result-container').style.display = 'none';
-    document.getElementById('route-summary-bar').classList.remove('active');
+    await clearAllRoutes();
     renderOrdersList();
   } catch (err) {
     alert('Ошибка очистки задач: ' + err.message);
   }
 }
 
+// ---------- Реквизиты ФОП ----------
+
 export function openRequisitesModal(phone) {
   state.activeChatPhoneForModal = normalizeUaPhone(phone || '');
   const modal = document.getElementById('req-modal');
   const listEl = document.getElementById('req-modal-list');
   const hintEl = document.getElementById('req-modal-hint');
-
   if (!modal || !listEl) return;
 
   if (hintEl) {
@@ -330,11 +321,10 @@ export function openRequisitesModal(phone) {
     listEl.innerHTML = '<div style="font-size:13px; color:#6b7280; padding:12px 0;">Реквизиты ФОП пока не добавлены. Добавь их во вкладке «👑 Админ».</div>';
   } else {
     listEl.innerHTML = state.requisites.map((r, idx) => `
-      <div onclick="window.selectAndCopyRequisite(${idx})" style="border:1px solid #d1d5db; border-radius:12px; padding:12px; margin-bottom:10px; cursor:pointer;">
-        <div style="font-weight:700; font-size:14px; margin-bottom:4px;">💳 ${r.fop_name}</div>
-        <div style="font-size:12px; color:#4b5563; white-space:pre-line;">${r.details}</div>
-      </div>
-    `).join('');
+      <div data-act="pickReq" data-idx="${idx}" style="border:1px solid #d1d5db; border-radius:12px; padding:12px; margin-bottom:10px; cursor:pointer;">
+        <div style="font-weight:700; font-size:14px; margin-bottom:4px;">💳 ${esc(r.fop_name)}</div>
+        <div style="font-size:12px; color:#4b5563; white-space:pre-line;">${esc(r.details)}</div>
+      </div>`).join('');
   }
 
   modal.style.display = 'flex';
@@ -346,25 +336,13 @@ export function closeRequisitesModal() {
   state.activeChatPhoneForModal = '';
 }
 
-export function selectAndCopyRequisite(idx) {
+export async function selectAndCopyRequisite(idx) {
   const item = state.requisites[idx];
   if (!item) return;
-  const textToCopy = item.details || item.fop_name || '';
   const phone = state.activeChatPhoneForModal;
-
-  const afterCopy = () => {
-    if (tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
-    closeRequisitesModal();
-    if (phone) {
-      window.openTelegramChat(phone);
-    } else {
-      alert('Реквизиты скопированы');
-    }
-  };
-
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(textToCopy).then(afterCopy).catch(afterCopy);
-  } else {
-    afterCopy();
-  }
+  const ok = await copyToClipboard(item.details || item.fop_name || '');
+  if (ok) haptic('success');
+  closeRequisitesModal();
+  if (phone) openTelegramChat(phone);
+  else alert(ok ? 'Реквизиты скопированы' : 'Не удалось скопировать. Выдели текст вручную.');
 }
