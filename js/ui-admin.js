@@ -107,13 +107,11 @@ export function renderAdminRequisites() {
     return;
   }
   listEl.innerHTML = state.requisites.map(r => `
-    <div style="padding:8px 10px; border:1px solid rgba(128,128,128,0.2); border-radius:10px; margin-bottom:8px;">
-      <div style="display:flex; justify-content:space-between; align-items:center;">
-        <b style="font-size:13px;">💳 ${esc(r.fop_name)}</b>
-        <button type="button" class="wh-btn wh-btn-del" style="padding:3px 7px;" data-act="delReq" data-id="${Number(r.id)}">🗑️</button>
-      </div>
-      <pre style="margin:6px 0 0; font-family:inherit; font-size:11px; color:#4b5563; white-space:pre-wrap;">${esc(r.details)}</pre>
-    </div>`).join('');
+    <details style="border:1px solid rgba(128,128,128,0.2); border-radius:10px; margin-bottom:8px; padding:8px 10px;">
+      <summary style="cursor:pointer; font-size:13px; font-weight:700;">💳 ${esc(r.fop_name)}</summary>
+      <pre style="margin:8px 0 8px; font-family:inherit; font-size:11px; color:#4b5563; white-space:pre-wrap;">${esc(r.details)}</pre>
+      <button type="button" class="wh-btn wh-btn-del" style="padding:3px 7px;" data-act="delReq" data-id="${Number(r.id)}">🗑️ Удалить</button>
+    </details>`).join('');
 }
 
 export async function addRequisite() {
