@@ -267,9 +267,9 @@ export function renderOrdersList() {
       ? `<div style="font-size:11px; color:#6b7280; margin-top:4px;">🏭 Склады: ${esc(whNames.join(', '))}</div>`
       : '';
 
-    const secondary = [
-      (!isPickup && phone) ? `<button type="button" class="wh-btn wh-btn-map" style="padding:6px 10px; font-size:12px;" data-act="openChat" data-phone="${esc(phone)}">✈️ Чат</button>` : '',
+       const secondary = [
       (!isPickup && phone) ? `<a href="tel:${esc(phone)}" class="wh-btn wh-btn-nav" style="padding:6px 10px; font-size:12px; text-decoration:none; display:inline-block;">📞 Позвонить</a>` : '',
+      (!isPickup && phone) ? `<button type="button" class="wh-btn wh-btn-map" style="padding:6px 10px; font-size:12px;" data-act="openChat" data-phone="${esc(phone)}">✈️ Чат</button>` : '',
       !isPickup ? `<button type="button" class="wh-btn wh-btn-edit" style="padding:6px 10px; font-size:12px;" data-act="openReq" data-phone="${esc(phone)}">💳 Реквизиты</button>` : '',
       canRoute ? `<button type="button" class="wh-btn wh-btn-edit" style="padding:6px 10px; font-size:12px;" onclick="window.editOrder(${Number(o.id)})">✏️ Изменить</button>` : '',
       `<button type="button" class="wh-btn wh-btn-del" style="padding:6px 9px; font-size:13px; margin-left:auto;" data-act="deleteOrder" data-id="${Number(o.id)}">🗑️</button>`
