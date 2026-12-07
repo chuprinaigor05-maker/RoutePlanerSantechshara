@@ -28,6 +28,7 @@
           <div style="font-size:13px; font-weight:700;">📍 Позиция водителя</div>
           <div style="font-size:11px; color:#6b7280;" id="gps-status-text">Обновляется при входе, навигаторе и отметке шага</div>
         </div>
+        <button type="button" class="wh-btn wh-btn-edit" id="auto-loc-btn" onclick="window.toggleAutoLocation()" style="display:none;">🔄 Авто</button>
         <button type="button" class="wh-btn wh-btn-map" id="gps-toggle-btn" onclick="window.pingDriverLocation()">📍 Обновить</button>
       </div>
 
@@ -146,7 +147,7 @@
     </div>
 
     <div class="map-top-controls" id="map-controls">
-      <button type="button" class="map-pill-btn" id="traffic-btn" onclick="window.toggleTraffic()">🚦 Пробки</button>
+      <button type="button" class="map-pill-btn" id="auto-loc-map-btn" onclick="window.toggleAutoLocation()" style="display:none;">🔄 Авто</button>
       <button type="button" class="map-pill-btn" id="maptype-btn" onclick="window.toggleMapType()">🛰️ Спутник</button>
     </div>
 
