@@ -49,6 +49,69 @@ function isStepAlive(st, activeIds) {
   return ids.some(id => activeIds.has(id));
 }
 
+/** Ключ шага, по которому понимаем, что это та же точка после пересчёта. */
+function stepKey(st) {
+  if (st.type === 'warehouse') return `wh:${Number(st.warehouseId)}`;
+  if (st.type === 'client') return `ord:${Number(st.orderId)}`;
+  return `other:${st.type}`;
+}
+
+/** Закреплённые вручную точки: ключ и место в маршруте. */
+function getRoutePins() {
+  return state.builtRouteSteps
+    .filter(s => s.pinned && s.type !== 'finish')
+    .map(s => ({ key: stepKey(s), pos: Number(s.pinPos) || 1 }));
+}
+
+/**
+ * Ставит закреплённые точки на их места, остальные точки заполняют пустые места
+ * в порядке, который посчитал алгоритм.
+ */
+function applyPins(steps, pins) {
+  if (!pins.length) return steps;
+  const posByKey = new Map(pins.map(p => [p.key, p.pos]));
+  const fixed = [];
+  const free = [];
+  steps.forEach(st => {
+    const key = stepKey(st);
+    if (posByKey.has(key)) fixed.push({ ...st, pinned: true, pinPos: posByKey.get(key) });
+    else free.push(st);
+  });
+
+  const result = new Array(steps.length).fill(null);
+  fixed.sort((a, b) => a.pinPos - b.pinPos).forEach(st => {
+    let idx = Math.min(Math.max(st.pinPos - 1, 0), result.length - 1);
+    while (idx < result.length && result[idx] !== null) idx++;
+    if (idx >= result.length) idx = result.findIndex(x => x === null);
+    result[idx] = st;
+  });
+
+  let fi = 0;
+  for (let i = 0; i < result.length; i++) {
+    if (result[i] === null) result[i] = free[fi++];
+  }
+  return result;
+}
+
+/** Проверяет, что точка доставки не стоит раньше склада, с которого нужно забрать товар. */
+function checkPinnedDependencies(steps) {
+  const warnings = [];
+  const seenWh = new Set();
+  steps.forEach(st => {
+    if (st.type === 'warehouse') seenWh.add(Number(st.warehouseId));
+    if (st.type === 'client' && st.orderId) {
+      const order = state.orders.find(o => Number(o.id) === Number(st.orderId));
+      const missing = (order?.warehouse_ids || [])
+        .map(Number)
+        .filter(id => state.warehouses.some(w => Number(w.id) === id) && !seenWh.has(id));
+      if (missing.length) {
+        warnings.push(`Точка «${st.rawAddress || ''}» стоит раньше склада, с которого нужно забрать товар`);
+      }
+    }
+  });
+  return warnings;
+}
+
 /**
  * Шаги маршрута водителя, которые ещё актуальны.
  * Шаги, чьих заказов уже нет, не показываем.
@@ -160,7 +223,7 @@ export function hydrateSharedRouteFromDrivers() {
   const steps = liveRouteSteps(source);
   const key = JSON.stringify([
     source.driver_id, rd.date,
-    steps.map(s => [s.type, s.lat, s.lng, Boolean(s.done), s.orderId ?? null])
+    steps.map(s => [s.type, s.lat, s.lng, Boolean(s.done), s.orderId ?? null, Boolean(s.pinned), s.pinPos ?? null])
   ]);
   if (key === state.lastRouteKey) return; // ничего не изменилось — не перерисовываем карту
 
@@ -234,6 +297,69 @@ function getSelectedEndPoint() {
   return null;
 }
 
+/** Пересчитывает подписи и номера точек по текущему порядку шагов. */
+function relabelRouteSteps() {
+  const steps = state.builtRouteSteps;
+  const numByOrder = new Map();
+
+  steps.forEach((st, idx) => {
+    if (st.type === 'client' && st.orderId) {
+      const num = idx + 1;
+      numByOrder.set(Number(st.orderId), num);
+      st.title = `Доставка (точка №${num}): ${st.rawAddress || ''}`;
+    }
+  });
+
+  steps.forEach(st => {
+    if (st.type === 'warehouse' && st.warehouseId) {
+      const whId = Number(st.warehouseId);
+      const linked = state.orders.filter(o =>
+        (o.status !== 'delivered' || isPickupOnlyTask(o)) &&
+        (o.warehouse_ids || []).map(Number).includes(whId)
+      );
+      const labels = linked.map(o => {
+        if (isPickupOnlyTask(o)) {
+          const mgr = getManagerDisplayName(o.manager_id);
+          return `📦 На завтра (${o.note || 'в машину'}${mgr ? ` • ${mgr}` : ''})`;
+        }
+        const num = numByOrder.get(Number(o.id));
+        const short = (o.address || '').split(',')[0];
+        return num ? `точка №${num} (${short})` : short;
+      });
+      st.subtitle = labels.length > 0 ? `Назначение: ${labels.join(', ')}` : 'Забор товара';
+    }
+  });
+}
+
+/** Передвигает точку вверх (dir = -1) или вниз (dir = 1). Точка закрепляется на новом месте. */
+export async function moveRouteStep(idx, dir) {
+  if (!isOwnRoute()) return;
+  const steps = state.builtRouteSteps;
+  const j = idx + dir;
+  if (j < 0 || j >= steps.length) return;
+  if (steps[idx].type === 'finish' || steps[j].type === 'finish') return;
+
+  [steps[idx], steps[j]] = [steps[j], steps[idx]];
+  steps[j].pinned = true;
+  steps[j].pinPos = j + 1;
+
+  relabelRouteSteps();
+  try {
+    await commitRouteChange();
+    haptic('select');
+  } catch (err) {
+    alert('Не удалось сохранить порядок: ' + err.message);
+  }
+}
+
+/** Снимает все закрепления и пересчитывает маршрут заново. */
+export async function resetRoutePins() {
+  if (!isOwnRoute()) return;
+  if (!confirm('Сбросить ручной порядок и пересчитать маршрут заново?')) return;
+  state.builtRouteSteps.forEach(s => { delete s.pinned; delete s.pinPos; });
+  await buildOptimalRoute();
+}
+
 export async function buildOptimalRoute() {
   if (!canManageRoute()) {
     alert('Строить маршрут может водитель или администратор.');
@@ -245,6 +371,7 @@ export async function buildOptimalRoute() {
     return;
   }
 
+  const pins = getRoutePins();
   const btn = document.getElementById('build-btn');
   btn.disabled = true;
   btn.textContent = '⏳ Считаю маршрут...';
@@ -370,6 +497,10 @@ export async function buildOptimalRoute() {
       throw new Error(`не удалось поставить в маршрут ${pendingOrders.length} задач(и)`);
     }
 
+    // Закреплённые вручную точки ставим на свои места
+    const pinnedSteps = applyPins(steps, pins);
+    steps.splice(0, steps.length, ...pinnedSteps);
+
     if (endPoint) {
       steps.push({
         type: 'finish',
@@ -384,35 +515,8 @@ export async function buildOptimalRoute() {
       });
     }
 
-    // Нумерация точек и подписи складов
-    const orderStepNumMap = new Map();
-    steps.forEach((st, idx) => {
-      if (st.type === 'client' && st.orderId) {
-        const routePointNum = idx + 1;
-        orderStepNumMap.set(Number(st.orderId), routePointNum);
-        const rawAddr = st.rawAddress || st.title.replace(/^Доставка №\d+:\s*/, '');
-        st.title = `Доставка (точка №${routePointNum}): ${rawAddr}`;
-      }
-    });
-
-    steps.forEach((st) => {
-      if (st.type === 'warehouse' && st.warehouseId) {
-        const linkedLabels = activeTasks
-          .filter(o => usableWhIds(o).includes(Number(st.warehouseId)))
-          .map(o => {
-            if (isPickupOnlyTask(o)) {
-              const mgr = getManagerDisplayName(o.manager_id);
-              return `📦 На завтра (${o.note || 'в машину'}${mgr ? ` • ${mgr}` : ''})`;
-            }
-            const realPointNum = orderStepNumMap.get(Number(o.id));
-            const shortAddr = (o.address || '').split(',')[0];
-            return realPointNum ? `точка №${realPointNum} (${shortAddr})` : shortAddr;
-          });
-        st.subtitle = linkedLabels.length > 0 ? `Назначение: ${linkedLabels.join(', ')}` : 'Забор товара';
-      }
-    });
-
     state.builtRouteSteps = steps;
+    relabelRouteSteps();
     state.activeRouteStart = startPos;
     state.activeRouteDate = getToday();
     state.routeOwnerId = myId();
@@ -426,6 +530,7 @@ export async function buildOptimalRoute() {
     const warnings = [];
     if (missingWhCount) warnings.push(`${missingWhCount} задач(и) ссылаются на удалённый склад — склад не учтён`);
     if (skipped.length) warnings.push(`${skipped.length} задач(и) не попали в маршрут (нет координат или склада)`);
+    warnings.push(...checkPinnedDependencies(steps));
     if (warnings.length) alert('⚠️ ' + warnings.join('\n⚠️ '));
   } catch (err) {
     alert('Ошибка построения маршрута: ' + err.message);
@@ -591,8 +696,10 @@ export async function finishMyRoute() {
   }
 }
 
-// Делаем функцию доступной из onclick в HTML
+// Функции, которые вызываются из onclick в HTML
 window.finishMyRoute = finishMyRoute;
+window.moveRouteStep = moveRouteStep;
+window.resetRoutePins = resetRoutePins;
 
 /** Следующая точка для конкретного водителя — по его собственному маршруту, а не по маршруту этого устройства. */
 export function getNextTargetForDriver(driver) {
@@ -658,6 +765,7 @@ export function renderRouteStepsList() {
   if (!container) return;
 
   const own = isOwnRoute();
+  const lastIdx = state.builtRouteSteps.length - 1;
   let banner = '';
   if (!own) {
     const owner = state.driverLocations.find(d => Number(d.driver_id) === Number(state.routeOwnerId));
@@ -676,6 +784,10 @@ export function renderRouteStepsList() {
       ? `<div style="font-size:11px; color:#2563eb; font-weight:600; margin-top:2px;">💼 Менеджер: ${esc(st.managerName)}</div>`
       : '';
 
+    const pinBadge = st.pinned
+      ? `<span style="display:inline-block; font-size:11px; color:#b45309; font-weight:700; margin-left:6px;">📌 закреплено</span>`
+      : '';
+
     let contacts = '';
     if (phone) {
       contacts = `
@@ -687,11 +799,16 @@ export function renderRouteStepsList() {
       contacts = `<div style="margin-top:5px;"><button type="button" class="wh-btn wh-btn-edit" style="padding:4px 8px; font-size:11px;" data-act="openReq" data-phone="">💳 Скопировать реквизиты ФОП</button></div>`;
     }
 
+    const moveButtons = (own && !isFinish)
+      ? `<button type="button" class="wh-btn wh-btn-edit" style="padding:4px 8px; font-size:12px;" onclick="window.moveRouteStep(${idx}, -1)" ${idx === 0 ? 'disabled' : ''}>⬆️</button>
+         <button type="button" class="wh-btn wh-btn-edit" style="padding:4px 8px; font-size:12px;" onclick="window.moveRouteStep(${idx}, 1)" ${(idx >= lastIdx - 1 && state.builtRouteSteps[idx + 1]?.type === 'finish') || idx === lastIdx ? 'disabled' : ''}>⬇️</button>`
+      : '';
+
     return `
       <div class="route-step ${st.done ? 'done' : ''}">
         <div class="step-num ${badgeClass}" style="${badgeStyle}">${isFinish ? '🏁' : idx + 1}</div>
         <div class="step-body">
-          <div class="step-title">${icon} ${esc(st.title)}</div>
+          <div class="step-title">${icon} ${esc(st.title)}${pinBadge}</div>
           ${managerRow}
           <div class="step-sub">${esc(st.subtitle)}</div>
           ${st.note ? `<div class="wh-note-badge" style="margin-top:4px;">🔑 ${esc(st.note)}</div>` : ''}
@@ -699,10 +816,16 @@ export function renderRouteStepsList() {
           <div class="step-actions">
             <button type="button" class="wh-btn wh-btn-nav" data-act="openNav" data-lat="${esc(st.lat)}" data-lng="${esc(st.lng)}">🧭 В навигатор</button>
             <button type="button" class="wh-btn ${st.done ? 'wh-btn-edit' : 'wh-btn-map'}" data-act="toggleStep" data-idx="${idx}" ${own ? '' : 'disabled'}>${st.done ? '↩️ Вернуть' : '✅ Выполнено'}</button>
+            ${moveButtons}
           </div>
         </div>
       </div>`;
   }).join('');
+
+  if (own && state.builtRouteSteps.some(s => s.pinned)) {
+    container.insertAdjacentHTML('beforeend',
+      `<button type="button" class="btn btn-outline" onclick="window.resetRoutePins()" style="margin-top:10px; width:100%;">↺ Сбросить ручной порядок</button>`);
+  }
 
   if (own) {
     container.insertAdjacentHTML('beforeend',
