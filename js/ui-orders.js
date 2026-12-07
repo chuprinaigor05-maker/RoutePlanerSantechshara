@@ -245,44 +245,49 @@ export function renderOrdersList() {
     const phone = normalizeUaPhone(o.client_phone);
     const mgrName = getManagerDisplayName(o.manager_id);
 
-    const managerBadge = mgrName
-      ? `<span style="display:inline-block; background:#eff6ff; color:#1d4ed8; font-size:11px; font-weight:600; padding:2px 7px; border-radius:6px; margin-top:4px; margin-right:4px;">💼 ${esc(mgrName)}</span>`
-      : '';
+    const badges = [
+      isPickup
+        ? '<span style="background:#fef3c7; color:#b45309; font-size:11px; font-weight:700; padding:2px 7px; border-radius:6px;">📦 Забор на завтра</span>'
+        : '<span style="background:#ecfdf5; color:#047857; font-size:11px; font-weight:700; padding:2px 7px; border-radius:6px;">🏠 Доставка</span>',
+      mgrName
+        ? `<span style="background:#eff6ff; color:#1d4ed8; font-size:11px; font-weight:600; padding:2px 7px; border-radius:6px;">💼 ${esc(mgrName)}</span>`
+        : ''
+    ].join(' ');
 
-    const typeBadge = isPickup
-      ? '<span style="display:inline-block; background:#fef3c7; color:#b45309; font-size:11px; font-weight:700; padding:2px 7px; border-radius:6px; margin-top:4px;">📦 Забор на завтра</span>'
-      : '<span style="display:inline-block; background:#ecfdf5; color:#047857; font-size:11px; font-weight:700; padding:2px 7px; border-radius:6px; margin-top:4px;">🏠 Доставка</span>';
-
-    const displayTitle = isPickup
-      ? `Забор со склада: ${whNames.join(', ') || 'Склад'}`
+    // Для забора главное — склад и что забираем. Для доставки — адрес клиента.
+    const title = isPickup
+      ? `🏭 ${whNames.join(', ') || 'Склад'}`
       : (o.address || '');
 
-    const clientActions = !isPickup
-      ? `
-        ${phone ? `<button type="button" class="wh-btn wh-btn-map" data-act="openChat" data-phone="${esc(phone)}">✈️ Чат (${esc(phone)})</button>` : ''}
-        <button type="button" class="wh-btn wh-btn-edit" data-act="openReq" data-phone="${esc(phone)}">💳 Реквизиты</button>`
+    const note = o.note
+      ? `<div style="font-size:13px; margin-top:6px; line-height:1.35;">📝 ${esc(o.note)}</div>`
       : '';
 
-    const editAction = canRoute
-      ? `<button type="button" class="wh-btn wh-btn-edit" onclick="window.editOrder(${Number(o.id)})">✏️ Изменить</button>`
+    const whLine = (!isPickup && whNames.length > 0)
+      ? `<div style="font-size:11px; color:#6b7280; margin-top:4px;">🏭 Склады: ${esc(whNames.join(', '))}</div>`
       : '';
+
+    const secondary = [
+      (!isPickup && phone) ? `<button type="button" class="wh-btn wh-btn-map" style="padding:6px 10px; font-size:12px;" data-act="openChat" data-phone="${esc(phone)}">✈️ Чат</button>` : '',
+      !isPickup ? `<button type="button" class="wh-btn wh-btn-edit" style="padding:6px 10px; font-size:12px;" data-act="openReq" data-phone="${esc(phone)}">💳 Реквизиты</button>` : '',
+      canRoute ? `<button type="button" class="wh-btn wh-btn-edit" style="padding:6px 10px; font-size:12px;" onclick="window.editOrder(${Number(o.id)})">✏️ Изменить</button>` : '',
+      `<button type="button" class="wh-btn wh-btn-del" style="padding:6px 9px; font-size:13px; margin-left:auto;" data-act="deleteOrder" data-id="${Number(o.id)}">🗑️</button>`
+    ].join('');
 
     return `
-      <div class="order-card ${isDone ? 'done' : ''}">
-        <div class="order-top">
+      <div class="order-card ${isDone ? 'done' : ''}" style="border:1px solid rgba(128,128,128,0.2); border-radius:12px; padding:10px; margin-bottom:8px; ${isDone ? 'opacity:0.55;' : ''}">
+        <div style="display:flex; gap:10px; align-items:flex-start;">
           <div class="order-num">${idx + 1}</div>
           <div style="flex:1; min-width:0;">
-            <div class="order-address">${esc(displayTitle)}</div>
-            <div>${typeBadge}${managerBadge}</div>
-            ${o.note ? `<div class="order-note">📝 ${esc(o.note)}</div>` : ''}
-            ${whNames.length > 0 ? `<div class="order-whs">🏭 Склады: ${esc(whNames.join(', '))}</div>` : ''}
-            <div class="order-actions">
-              <button type="button" class="wh-btn ${isDone ? 'wh-btn-edit' : 'wh-btn-map'}" data-act="toggleOrder" data-id="${Number(o.id)}" data-next="${isDone ? '0' : '1'}">${isDone ? '↩️ В работу' : '✅ Выполнено'}</button>
-              ${clientActions}
-              ${editAction}
-              <button type="button" class="wh-btn wh-btn-del" data-act="deleteOrder" data-id="${Number(o.id)}">🗑</button>
-            </div>
+            <div style="font-size:15px; font-weight:700; line-height:1.3; word-break:break-word;">${esc(title)}</div>
+            <div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:5px;">${badges}</div>
+            ${note}
+            ${whLine}
           </div>
+        </div>
+        <div style="margin-top:10px;">
+          <button type="button" class="wh-btn ${isDone ? 'wh-btn-edit' : 'wh-btn-map'}" style="width:100%; padding:8px; font-size:14px;" data-act="toggleOrder" data-id="${Number(o.id)}" data-next="${isDone ? '0' : '1'}">${isDone ? '↩️ Вернуть в работу' : '✅ Выполнено'}</button>
+          <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:6px;">${secondary}</div>
         </div>
       </div>`;
   }).join('');
