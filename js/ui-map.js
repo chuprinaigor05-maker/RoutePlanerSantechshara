@@ -375,6 +375,7 @@ export function createOrderFromEnRouteWarehouse(warehouseId) {
   renderOrderWarehouseChips();
   switchTabCallback?.('orders');
   document.getElementById('orders-scroll')?.scrollTo({ top: 0, behavior: 'smooth' });
+  window.openOrderForm?.();
   document.getElementById('ord-address')?.focus();
   haptic('success');
 }
