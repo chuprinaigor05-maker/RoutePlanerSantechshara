@@ -13,9 +13,50 @@ export function registerGpsCallbacks({ onRenderDriversOnMap, onRefreshDriverPopu
 }
 
 const RADIUS_KEY = 'driver_nearby_radius_km';
+const AUTO_KEY = 'driver_auto_location';
 
 function saveRadiusLocally(value) {
   try { localStorage.setItem(RADIUS_KEY, String(value)); } catch (e) { /* не критично */ }
+}
+
+/** Авто-режим: позиция отправляется сама при входе, навигаторе и отметке шага. По умолчанию включён. */
+export function isAutoLocation() {
+  try { return localStorage.getItem(AUTO_KEY) !== '0'; } catch (e) { return true; }
+}
+
+function saveAutoLocation(on) {
+  try { localStorage.setItem(AUTO_KEY, on ? '1' : '0'); } catch (e) { /* не критично */ }
+}
+
+const AUTO_TEXT = 'Авто: обновляется при входе, навигаторе и отметке шага';
+const MANUAL_TEXT = 'Вручную: обновляется только по кнопке «Обновить»';
+
+/** Обновляет подписи и видимость тумблеров (вкладка «Заказы» и карта). */
+export function renderLocationToggles() {
+  const on = isAutoLocation();
+  const visible = canBroadcastLocation();
+
+  const gpsBtn = document.getElementById('auto-loc-btn');
+  if (gpsBtn) {
+    gpsBtn.textContent = on ? '🔄 Авто' : '✋ Вручную';
+    gpsBtn.className = on ? 'wh-btn wh-btn-map' : 'wh-btn wh-btn-edit';
+    gpsBtn.style.display = visible ? 'inline-block' : 'none';
+  }
+
+  const mapBtn = document.getElementById('auto-loc-map-btn');
+  if (mapBtn) {
+    mapBtn.textContent = on ? '🔄 Авто' : '✋ Вручную';
+    mapBtn.classList.toggle('active', !on);
+    mapBtn.style.display = visible ? '' : 'none';
+  }
+}
+
+export function toggleAutoLocation() {
+  const next = !isAutoLocation();
+  saveAutoLocation(next);
+  renderLocationToggles();
+  const statusEl = document.getElementById('gps-status-text');
+  if (statusEl) statusEl.textContent = next ? AUTO_TEXT : MANUAL_TEXT;
 }
 
 export function updateDriverRadiusUI() {
@@ -30,6 +71,8 @@ export function updateDriverRadiusUI() {
     if (!btn) return;
     btn.className = Number(effectiveRadius) === preset ? 'wh-btn wh-btn-map' : 'wh-btn wh-btn-edit';
   });
+
+  renderLocationToggles();
 }
 
 async function syncRadiusToSupabase(radiusKm) {
@@ -132,6 +175,9 @@ async function writeLocationToSupabase(lat, lng, speedMs = 0, reasonLabel = '') 
 export async function pingDriverLocation(reasonLabel = '', fallbackCoords = null) {
   if (!state.currentUser || !canBroadcastLocation()) return;
 
+  // В ручном режиме автоматические отметки пропускаем. «Обновить» (reason = «вручную») работает всегда.
+  if (reasonLabel !== 'вручную' && !isAutoLocation()) return;
+
   const statusEl = document.getElementById('gps-status-text');
   if (statusEl) statusEl.textContent = 'Фиксирую точку...';
 
@@ -204,3 +250,6 @@ export async function loadDriverLocations() {
   renderAdminLiveMonitor();
   hydrateSharedRouteFromDrivers();
 }
+
+// Функция, которая вызывается из onclick в HTML
+window.toggleAutoLocation = toggleAutoLocation;
