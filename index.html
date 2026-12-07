@@ -268,7 +268,49 @@
       <div id="req-modal-list"></div>
     </div>
   </div>
+  
+ <!-- МОДАЛЬНОЕ ОКНО РЕДАКТИРОВАНИЯ ЗАДАЧИ -->
+  <div id="edit-order-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.55); z-index:9999; align-items:flex-end; justify-content:center;">
+    <div style="background:var(--tg-theme-bg-color, #ffffff); color:var(--tg-theme-text-color, #111827); width:100%; max-width:500px; border-radius:18px 18px 0 0; padding:16px; max-height:90vh; overflow-y:auto; box-shadow:0 -4px 20px rgba(0,0,0,0.2);">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+        <div style="font-size:16px; font-weight:700;" id="edit-ord-title">✏️ Доставка</div>
+        <button type="button" class="wh-btn wh-btn-del" onclick="window.closeEditOrder()">✕ Закрыть</button>
+      </div>
 
+      <div class="input-group" id="edit-ord-address-group">
+        <label>Адрес клиента</label>
+        <div class="coords-row">
+          <input type="text" id="edit-ord-address" autocomplete="off" placeholder="Улица, дом, город">
+          <button type="button" class="btn btn-secondary" style="width:auto; padding:10px 10px; white-space:nowrap;" onclick="window.findEditOrderAddress()">🔍 Найти</button>
+        </div>
+        <input type="text" id="edit-ord-coords" placeholder="Координаты: широта, долгота" style="margin-top:6px;">
+      </div>
+
+      <div class="input-group">
+        <label>Телефон клиента</label>
+        <input type="tel" id="edit-ord-phone" placeholder="+380...">
+      </div>
+
+      <div class="input-group">
+        <label>Комментарий</label>
+        <input type="text" id="edit-ord-note" placeholder="Комментарий">
+      </div>
+
+      <div class="input-group" id="edit-ord-manager-group">
+        <label>💼 Менеджер</label>
+        <select id="edit-ord-manager"></select>
+      </div>
+
+      <div class="input-group">
+        <label>Склады</label>
+        <div class="wh-selector-grid" id="edit-ord-wh-chips"></div>
+      </div>
+
+      <div id="edit-ord-status" style="font-size:11px; color:#6b7280; margin-bottom:8px;"></div>
+      <button type="button" class="btn btn-primary" onclick="window.saveEditOrder()">💾 Сохранить</button>
+    </div>
+  </div>
+  
   <!-- НИЖНЯЯ ПАНЕЛЬ НАВИГАЦИИ -->
   <div class="tab-bar">
     <button type="button" class="tab-btn active" id="tab-orders" onclick="window.switchTab('orders')">
