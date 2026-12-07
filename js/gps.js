@@ -14,12 +14,15 @@ export function registerGpsCallbacks({ onRenderDriversOnMap, onRefreshDriverPopu
 
 const RADIUS_KEY = 'driver_nearby_radius_km';
 const AUTO_KEY = 'driver_auto_location';
+const AUTO_INTERVAL_MS = 20000;
+
+let autoTimer = null;
 
 function saveRadiusLocally(value) {
   try { localStorage.setItem(RADIUS_KEY, String(value)); } catch (e) { /* не критично */ }
 }
 
-/** Авто-режим: позиция отправляется сама при входе, навигаторе и отметке шага. По умолчанию включён. */
+/** Авто-режим: позиция отправляется сама каждые 20 секунд и при отметке шага. По умолчанию включён. */
 export function isAutoLocation() {
   try { return localStorage.getItem(AUTO_KEY) !== '0'; } catch (e) { return true; }
 }
@@ -28,10 +31,25 @@ function saveAutoLocation(on) {
   try { localStorage.setItem(AUTO_KEY, on ? '1' : '0'); } catch (e) { /* не критично */ }
 }
 
-const AUTO_TEXT = 'Авто: обновляется при входе, навигаторе и отметке шага';
+const AUTO_TEXT = 'Авто: обновляется каждые 20 сек и при отметке шага';
 const MANUAL_TEXT = 'Вручную: обновляется только по кнопке «Обновить»';
 
-/** Обновляет подписи и видимость тумблеров (вкладка «Заказы» и карта). */
+/** Запускает или останавливает таймер авто-отправки в зависимости от тумблера и роли. */
+function syncAutoTimer() {
+  const shouldRun = isAutoLocation() && canBroadcastLocation();
+  if (shouldRun && !autoTimer) {
+    autoTimer = setInterval(() => {
+      // Пока приложение свёрнуто, ничего не отправляем — экономим батарею и трафик.
+      if (document.visibilityState !== 'visible') return;
+      pingDriverLocation('таймер');
+    }, AUTO_INTERVAL_MS);
+  } else if (!shouldRun && autoTimer) {
+    clearInterval(autoTimer);
+    autoTimer = null;
+  }
+}
+
+/** Обновляет подписи и видимость тумблеров (вкладка «Заказы» и карта) и таймер. */
 export function renderLocationToggles() {
   const on = isAutoLocation();
   const visible = canBroadcastLocation();
@@ -49,6 +67,8 @@ export function renderLocationToggles() {
     mapBtn.classList.toggle('active', !on);
     mapBtn.style.display = visible ? '' : 'none';
   }
+
+  syncAutoTimer();
 }
 
 export function toggleAutoLocation() {
@@ -57,6 +77,8 @@ export function toggleAutoLocation() {
   renderLocationToggles();
   const statusEl = document.getElementById('gps-status-text');
   if (statusEl) statusEl.textContent = next ? AUTO_TEXT : MANUAL_TEXT;
+  // Сразу отправляем позицию при включении, не дожидаясь первых 20 секунд.
+  if (next) pingDriverLocation('авто');
 }
 
 export function updateDriverRadiusUI() {
