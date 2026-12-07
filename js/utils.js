@@ -35,7 +35,7 @@ export function formatTime(iso) {
   const d = new Date(iso);
   return Number.isNaN(d.getTime())
     ? '—'
-    : d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+    : d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
 export function haversineDist(lat1, lng1, lat2, lng2) {
