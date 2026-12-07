@@ -8,6 +8,8 @@ const ROLE_OPTIONS = [
   ['manager', '💼 Менеджер']
 ];
 
+const isAdminUser = (u) => u.role === 'admin' || u.is_admin === true;
+
 export async function loadUsersList() {
   const users = await sbRest('app_users?select=*&order=created_at.asc');
   state.appUsers = users || [];
@@ -18,16 +20,20 @@ export async function loadUsersList() {
 
   listEl.innerHTML = state.appUsers.map(u => `
     <div class="user-item">
-      <div style="display:flex; justify-content:space-between; align-items:center;">
-        <div>
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+        <div style="min-width:0;">
           <div style="font-weight:600; font-size:14px;">${esc(u.full_name)}</div>
           <div style="font-size:11px; color:#6b7280;">ID: ${esc(u.telegram_id)} ${u.username ? `(@${esc(u.username)})` : ''}</div>
         </div>
-        <select style="width:auto; padding:5px 8px; font-size:12px;" data-change="role" data-id="${Number(u.telegram_id)}">
-          ${ROLE_OPTIONS.map(([value, label]) =>
-            `<option value="${value}" ${u.role === value ? 'selected' : ''}>${label}</option>`
-          ).join('')}
-        </select>
+        <div style="display:flex; gap:6px; align-items:center; flex-shrink:0;">
+          <select style="width:auto; padding:5px 8px; font-size:12px;" data-change="role" data-id="${Number(u.telegram_id)}">
+            ${ROLE_OPTIONS.map(([value, label]) =>
+              `<option value="${value}" ${u.role === value ? 'selected' : ''}>${label}</option>`
+            ).join('')}
+          </select>
+          <button type="button" class="wh-btn wh-btn-edit" style="padding:3px 7px;" onclick="window.editUser(${Number(u.telegram_id)})">✏️</button>
+          <button type="button" class="wh-btn wh-btn-del" style="padding:3px 7px;" onclick="window.deleteUser(${Number(u.telegram_id)})">🗑️</button>
+        </div>
       </div>
     </div>`).join('');
 }
@@ -88,6 +94,68 @@ export async function changeUserRole(tgId, newRole) {
   }
   await loadUsersList();
 }
+
+/** Редактирование имени сотрудника. */
+export async function editUser(tgId) {
+  if (!canManageWarehouses()) return;
+  const user = state.appUsers.find(u => Number(u.telegram_id) === Number(tgId));
+  if (!user) return;
+
+  const input = prompt('Новое имя сотрудника:', user.full_name || '');
+  if (input === null) return;
+  const name = input.trim();
+  if (!name) {
+    alert('Имя не может быть пустым.');
+    return;
+  }
+
+  try {
+    await sbRest(`app_users?telegram_id=eq.${Number(tgId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ full_name: name })
+    });
+    haptic('success');
+    await loadUsersList();
+  } catch (err) {
+    alert('Ошибка сохранения имени: ' + err.message);
+  }
+}
+
+/** Удаление сотрудника вместе с его строкой водителя (чтобы не висел старый маршрут). */
+export async function deleteUser(tgId) {
+  if (!canManageWarehouses()) return;
+  const id = Number(tgId);
+  const me = Number(state.currentUser?.telegram_id);
+  const user = state.appUsers.find(u => Number(u.telegram_id) === id);
+  if (!user) return;
+
+  if (id === me) {
+    alert('Нельзя удалить самого себя.');
+    return;
+  }
+  if (isAdminUser(user)) {
+    const otherAdmins = state.appUsers.filter(u => isAdminUser(u) && Number(u.telegram_id) !== id);
+    if (otherAdmins.length === 0) {
+      alert('Нельзя удалить последнего администратора.');
+      return;
+    }
+  }
+  if (!confirm(`Удалить сотрудника «${user.full_name}»? Он потеряет доступ к приложению.`)) return;
+
+  try {
+    await sbRest(`driver_locations?driver_id=eq.${id}`, { method: 'DELETE' });
+    await sbRest(`app_users?telegram_id=eq.${id}`, { method: 'DELETE' });
+    state.appUsers = state.appUsers.filter(u => Number(u.telegram_id) !== id);
+    haptic('success');
+    await loadUsersList();
+  } catch (err) {
+    alert('Ошибка удаления сотрудника: ' + err.message);
+  }
+}
+
+// Делаем функции доступными из onclick в HTML
+window.editUser = editUser;
+window.deleteUser = deleteUser;
 
 export async function loadRequisites() {
   try {
