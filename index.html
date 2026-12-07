@@ -52,9 +52,14 @@
         <div style="font-size:11px; color:#6b7280; margin-top:6px;">Меньше радиус — при высокой загрузке; больше — когда есть свободное окно.</div>
       </div>
 
-      <!-- Форма добавления заказа или забора со склада -->
+      <!-- Форма добавления заказа или забора со склада (сворачивается по нажатию на заголовок) -->
       <div class="card">
-        <div style="font-size:15px; font-weight:700; margin-bottom:10px;">➕ Добавить в план на сегодня</div>
+        <div onclick="window.toggleOrderForm()" style="display:flex; justify-content:space-between; align-items:center; cursor:pointer; margin-bottom:10px;">
+          <span style="font-size:15px; font-weight:700;">➕ Добавить в план на сегодня</span>
+          <span id="order-form-arrow" style="font-size:12px;">▼</span>
+        </div>
+
+        <div id="order-form-body" style="display:none;">
 
         <!-- Переключатель режима: Доставка клиенту / Забор со склада на завтра -->
         <div style="display:flex; gap:6px; margin-bottom:12px;">
@@ -96,11 +101,9 @@
           <div class="wh-selector-grid" id="ord-wh-chips"></div>
         </div>
 
-        <label style="display:flex; align-items:center; gap:8px; font-size:13px; margin:8px 0;">
-          <input type="checkbox" id="ord-urgent" style="width:auto;"> 🚨 Срочно: сообщить водителям в Telegram
-        </label>
-
         <button type="button" class="btn btn-primary" id="add-order-submit-btn" onclick="window.addOrder()">Добавить заказ в базу</button>
+
+        </div>
       </div>
 
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
@@ -213,123 +216,3 @@
         <div style="font-size:15px; font-weight:700; margin-bottom:8px;">💳 Реквизиты ФОП для оплаты</div>
         <div class="input-group">
           <label>Название ФОП (для быстрого выбора)</label>
-          <input type="text" id="req-fop-name" placeholder="Например: ФОП Чуприна І.І. (Приват)">
-        </div>
-        <div class="input-group">
-          <label>Полный текст реквизитов (IBAN, ЄДРПОУ, назначение)</label>
-          <textarea id="req-fop-details" rows="4" style="width:100%; padding:10px; border-radius:10px; border:1px solid #d1d5db; font-family:inherit; font-size:13px; box-sizing:border-box;" placeholder="ФОП Чуприна Ігор Іванович&#10;ЄДРПОУ: 1234567890&#10;IBAN: UA00305299000002600...&#10;Призначення: Оплата за сантехніку"></textarea>
-        </div>
-        <button type="button" class="btn btn-primary" onclick="window.addRequisite()">➕ Сохранить реквизиты ФОП</button>
-        <div id="admin-requisites-list" style="margin-top:12px;"></div>
-      </div>
-
-      <div class="card">
-        <div style="font-size:15px; font-weight:700; margin-bottom:8px;">📡 Живой мониторинг машин</div>
-        <div id="admin-live-drivers"></div>
-      </div>
-
-      <div class="card">
-        <div style="font-size:15px; font-weight:700; margin-bottom:8px;">👥 Выдать доступ менеджеру / водителю</div>
-        <div class="input-group">
-          <label>Telegram ID сотрудника (можно узнать через @userinfobot)</label>
-          <input type="number" id="admin-new-tgid" placeholder="Например: 123456789">
-        </div>
-        <div class="input-group">
-          <label>Имя сотрудника</label>
-          <input type="text" id="admin-new-name" placeholder="Менеджер Олена">
-        </div>
-        <div class="input-group">
-          <label>Роль в системе</label>
-          <select id="admin-new-role">
-            <option value="manager">💼 Менеджер (добавление заказов и просмотр карты)</option>
-            <option value="driver">🚚 Водитель (маршруты и трансляция GPS)</option>
-            <option value="admin">👑 Администратор (полный доступ)</option>
-          </select>
-        </div>
-        <button type="button" class="btn btn-primary" onclick="window.addUserManually()">Сохранить сотрудника</button>
-      </div>
-
-      <div class="section-title">📋 Зарегистрированные пользователи</div>
-      <div id="admin-users-list"></div>
-    </div>
-  </div>
-
-  <!-- МОДАЛЬНОЕ ОКНО ВЫБОРА РЕКВИЗИТОВ ФОП -->
-  <div id="req-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.55); z-index:9999; align-items:flex-end; justify-content:center;">
-    <div style="background:var(--tg-theme-bg-color, #ffffff); color:var(--tg-theme-text-color, #111827); width:100%; max-width:500px; border-radius:18px 18px 0 0; padding:16px; max-height:80vh; overflow-y:auto; box-shadow:0 -4px 20px rgba(0,0,0,0.2);">
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-        <div style="font-size:16px; font-weight:700;">💳 Выбери ФОП для отправки</div>
-        <button type="button" class="wh-btn wh-btn-del" onclick="window.closeRequisitesModal()">✕ Закрыть</button>
-      </div>
-      <div id="req-modal-hint" style="font-size:12px; color:#6b7280; margin-bottom:10px;">Нажми на нужный ФОП — реквизиты скопируются, и откроется чат с клиентом.</div>
-      <div id="req-modal-list"></div>
-    </div>
-  </div>
-
-  <!-- МОДАЛЬНОЕ ОКНО РЕДАКТИРОВАНИЯ ЗАДАЧИ -->
-  <div id="edit-order-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.55); z-index:9999; align-items:flex-end; justify-content:center;">
-    <div style="background:var(--tg-theme-bg-color, #ffffff); color:var(--tg-theme-text-color, #111827); width:100%; max-width:500px; border-radius:18px 18px 0 0; padding:16px; max-height:90vh; overflow-y:auto; box-sizing:border-box; box-shadow:0 -4px 20px rgba(0,0,0,0.2);">
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
-        <b id="edit-ord-title" style="font-size:16px;">✏️ Редактирование задачи</b>
-        <button type="button" class="wh-btn wh-btn-del" onclick="window.closeEditOrder()">✕</button>
-      </div>
-
-      <div id="edit-ord-address-group">
-        <label style="font-size:12px; font-weight:600; display:block; margin-bottom:4px;">Адрес клиента</label>
-        <div style="display:flex; gap:6px; margin-bottom:6px;">
-          <input type="text" id="edit-ord-address" style="flex:1; min-width:0; background:var(--tg-theme-bg-color, #ffffff); color:var(--tg-theme-text-color, #111827); border:1px solid #d1d5db; border-radius:8px; padding:8px; box-sizing:border-box;">
-          <button type="button" class="btn btn-secondary" style="width:auto; padding:8px 10px; white-space:nowrap;" onclick="window.findEditOrderAddress()">🔍 Найти</button>
-        </div>
-
-        <label style="font-size:12px; font-weight:600; display:block; margin-bottom:4px;">Координаты (широта, долгота)</label>
-        <input type="text" id="edit-ord-coords" placeholder="50.4501, 30.5234" style="width:100%; background:var(--tg-theme-bg-color, #ffffff); color:var(--tg-theme-text-color, #111827); border:1px solid #d1d5db; border-radius:8px; padding:8px; box-sizing:border-box; margin-bottom:4px;">
-        <div id="edit-ord-status" style="font-size:12px; color:#6b7280; margin-bottom:8px;"></div>
-
-        <label style="font-size:12px; font-weight:600; display:block; margin-bottom:4px;">Телефон клиента</label>
-        <input type="text" id="edit-ord-phone" placeholder="+380..." style="width:100%; background:var(--tg-theme-bg-color, #ffffff); color:var(--tg-theme-text-color, #111827); border:1px solid #d1d5db; border-radius:8px; padding:8px; box-sizing:border-box; margin-bottom:10px;">
-      </div>
-
-      <label style="font-size:12px; font-weight:600; display:block; margin-bottom:4px;">Комментарий</label>
-      <input type="text" id="edit-ord-note" style="width:100%; background:var(--tg-theme-bg-color, #ffffff); color:var(--tg-theme-text-color, #111827); border:1px solid #d1d5db; border-radius:8px; padding:8px; box-sizing:border-box; margin-bottom:10px;">
-
-      <div style="margin-bottom:10px;">
-        <label style="font-size:12px; font-weight:600; display:block; margin-bottom:6px;">Склады, с которых собрать товар</label>
-        <div id="edit-ord-wh-chips" style="display:flex; flex-wrap:wrap; gap:6px;"></div>
-      </div>
-
-      <div id="edit-ord-manager-group" style="margin-bottom:10px;">
-        <label style="font-size:12px; font-weight:600; display:block; margin-bottom:4px;">Менеджер задачи</label>
-        <select id="edit-ord-manager" style="width:100%; background:var(--tg-theme-bg-color, #ffffff); color:var(--tg-theme-text-color, #111827); border:1px solid #d1d5db; border-radius:8px; padding:8px; box-sizing:border-box;"></select>
-      </div>
-
-      <div style="display:flex; gap:8px; margin-top:12px;">
-        <button type="button" class="btn btn-primary" style="flex:1;" onclick="window.saveEditOrder()">💾 Сохранить</button>
-        <button type="button" class="btn btn-outline" style="flex:1;" onclick="window.closeEditOrder()">Отмена</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- НИЖНЯЯ ПАНЕЛЬ НАВИГАЦИИ -->
-  <div class="tab-bar">
-    <button type="button" class="tab-btn active" id="tab-orders" onclick="window.switchTab('orders')">
-      <span class="tab-icon">📦</span>
-      <span>Заказы</span>
-    </button>
-    <button type="button" class="tab-btn" id="tab-map" onclick="window.switchTab('map')">
-      <span class="tab-icon">🗺️</span>
-      <span>Карта</span>
-    </button>
-    <button type="button" class="tab-btn" id="tab-warehouses" onclick="window.switchTab('warehouses')">
-      <span class="tab-icon">🏭</span>
-      <span>Склады (<span id="wh-count-tab">0</span>)</span>
-    </button>
-    <button type="button" class="tab-btn" id="tab-admin" style="display:none;" onclick="window.switchTab('admin')">
-      <span class="tab-icon">👑</span>
-      <span>Админ</span>
-    </button>
-  </div>
-
-  <script type="module" src="./js/app.js?v=342"></script>
-  <script async defer src="https://maps.googleapis.com/maps/api/js?key=AIzaSyDD7_sEBPN1Lc3m6uGGIecmgvWyT-Io4fg&language=ru&region=UA&callback=initGoogleMap"></script>
-</body>
-</html>
