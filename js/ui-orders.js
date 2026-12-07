@@ -288,75 +288,206 @@ export function renderOrdersList() {
   }).join('');
 }
 
-/** Редактирование задачи: адрес и координаты, телефон, комментарий. Для заборов со склада меняется только комментарий. */
-export async function editOrder(orderId) {
+// ---------- Окно редактирования задачи ----------
+
+let editDraft = null; // { id, isPickup, whIds: Set<number> }
+
+function setEditStatus(text, color = '#6b7280') {
+  const el = document.getElementById('edit-ord-status');
+  if (el) {
+    el.textContent = text;
+    el.style.color = color;
+  }
+}
+
+function renderEditWarehouseChips() {
+  const box = document.getElementById('edit-ord-wh-chips');
+  if (!box || !editDraft) return;
+  if (state.warehouses.length === 0) {
+    box.innerHTML = '<div style="font-size:12px; color:#6b7280;">Складов нет</div>';
+    return;
+  }
+  box.innerHTML = state.warehouses.map(w => {
+    const id = Number(w.id);
+    const on = editDraft.whIds.has(id);
+    return `<button type="button" class="wh-chip ${on ? 'selected' : ''}" onclick="window.toggleEditOrderWh(${id})">${on ? '✅' : '🏭'} ${esc(w.name)}</button>`;
+  }).join('');
+}
+
+export function toggleEditOrderWh(whId) {
+  if (!editDraft) return;
+  const id = Number(whId);
+  if (editDraft.whIds.has(id)) editDraft.whIds.delete(id);
+  else editDraft.whIds.add(id);
+  renderEditWarehouseChips();
+}
+
+export function openEditOrder(orderId) {
   if (!canManageRoute()) return;
   const order = state.orders.find(o => Number(o.id) === Number(orderId));
   if (!order) return;
-  const isPickup = isPickupOnlyTask(order);
-  const patch = {};
 
-  if (!isPickup) {
-    const addrInput = prompt('Адрес клиента:', order.address || '');
-    if (addrInput === null) return;
-    const newAddress = addrInput.trim();
-    if (!newAddress) {
+  const isPickup = isPickupOnlyTask(order);
+  editDraft = {
+    id: Number(order.id),
+    isPickup,
+    whIds: new Set((order.warehouse_ids || []).map(Number))
+  };
+
+  document.getElementById('edit-ord-title').textContent = isPickup ? '✏️ Забор на завтра' : '✏️ Доставка';
+  document.getElementById('edit-ord-address-group').style.display = isPickup ? 'none' : 'block';
+  document.getElementById('edit-ord-address').value = order.address || '';
+  document.getElementById('edit-ord-coords').value = isValidLatLng(order.lat, order.lng)
+    ? `${order.lat}, ${order.lng}`
+    : '';
+  document.getElementById('edit-ord-phone').value = order.client_phone || '';
+  document.getElementById('edit-ord-note').value = order.note || '';
+  setEditStatus('');
+
+  const mgrGroup = document.getElementById('edit-ord-manager-group');
+  const mgrSel = document.getElementById('edit-ord-manager');
+  if (mgrGroup) mgrGroup.style.display = canPickManager() ? 'block' : 'none';
+  if (mgrSel && canPickManager()) {
+    const managers = state.appUsers.filter(u => u.is_active !== false);
+    mgrSel.innerHTML = managers.map(m =>
+      `<option value="${esc(m.telegram_id)}">${esc(m.full_name)}</option>`
+    ).join('');
+    if (order.manager_id) mgrSel.value = String(order.manager_id);
+  }
+
+  renderEditWarehouseChips();
+  document.getElementById('edit-order-modal').style.display = 'flex';
+}
+
+export function closeEditOrder() {
+  const modal = document.getElementById('edit-order-modal');
+  if (modal) modal.style.display = 'none';
+  editDraft = null;
+}
+
+/** Ищет адрес в Google и подставляет координаты в поле. */
+export function findEditOrderAddress() {
+  const text = document.getElementById('edit-ord-address').value.trim();
+  if (text.length < 3) {
+    setEditStatus('Введи минимум 3 буквы адреса', '#dc2626');
+    return;
+  }
+  if (!state.geocoder) {
+    setEditStatus('Карта ещё не загрузилась, попробуй через секунду', '#d97706');
+    return;
+  }
+
+  setEditStatus('Ищу адрес...');
+  const lower = text.toLowerCase();
+  const hasCity = ['київ', 'киев', 'ірпінь', 'ирпень', 'буча', 'бровари', 'вишневе', 'бориспіль',
+    'софіївська', 'петропавлівська', 'гатне', 'боярка'].some(c => lower.includes(c));
+  const query = hasCity ? text : `Київ, ${text}`;
+
+  const kyivBounds = new google.maps.LatLngBounds(
+    new google.maps.LatLng(50.25, 30.20),
+    new google.maps.LatLng(50.65, 30.85)
+  );
+
+  state.geocoder.geocode({
+    address: query,
+    bounds: kyivBounds,
+    componentRestrictions: { country: 'UA' },
+    language: 'uk'
+  }, (results, status) => {
+    if (status === 'OK' && results && results.length > 0) {
+      const r = results[0];
+      const lat = r.geometry.location.lat();
+      const lng = r.geometry.location.lng();
+      document.getElementById('edit-ord-coords').value = `${lat.toFixed(6)}, ${lng.toFixed(6)}`;
+      document.getElementById('edit-ord-address').value = r.formatted_address.replace(/,\s*(Україна|Ukraine)$/i, '');
+      setEditStatus('✅ Координаты найдены. Проверь адрес и нажми «Сохранить».', '#059669');
+    } else {
+      setEditStatus('⚠️ Не найдено. Укажи координаты вручную в формате «широта, долгота».', '#d97706');
+    }
+  });
+}
+
+export async function saveEditOrder() {
+  if (!editDraft) return;
+  const id = editDraft.id;
+  const order = state.orders.find(o => Number(o.id) === id);
+  if (!order) {
+    closeEditOrder();
+    return;
+  }
+
+  const note = document.getElementById('edit-ord-note').value.trim() || null;
+  const whIds = [...editDraft.whIds];
+  const patch = { note, warehouse_ids: whIds };
+
+  if (canPickManager()) {
+    const mgr = document.getElementById('edit-ord-manager')?.value;
+    if (mgr) patch.manager_id = Number(mgr);
+  }
+
+  if (editDraft.isPickup) {
+    if (whIds.length === 0) {
+      alert('Выбери хотя бы один склад.');
+      return;
+    }
+    const whs = whIds
+      .map(wid => state.warehouses.find(w => Number(w.id) === wid))
+      .filter(Boolean);
+    if (whs.length === 0) {
+      alert('Выбранные склады не найдены в базе.');
+      return;
+    }
+    patch.address = `📦 Забор со склада: ${whs.map(w => w.name).join(', ')}`;
+    patch.lat = whs[0].lat;
+    patch.lng = whs[0].lng;
+  } else {
+    const address = document.getElementById('edit-ord-address').value.trim();
+    if (!address) {
       alert('Адрес не может быть пустым.');
       return;
     }
-
-    if (newAddress !== order.address) {
-      const coordsInput = prompt('Новые координаты "широта, долгота" (например: 50.4501, 30.5234). Без них адрес менять нельзя:', '');
-      if (coordsInput === null) return;
-      const parts = coordsInput.split(',').map(s => toNumber(s.trim()));
-      if (parts.length !== 2 || !isValidLatLng(parts[0], parts[1])) {
-        alert('Неверный формат координат. Пример: 50.4501, 30.5234');
-        return;
-      }
-      patch.address = newAddress;
-      patch.lat = parts[0];
-      patch.lng = parts[1];
+    const parts = document.getElementById('edit-ord-coords').value
+      .split(',')
+      .map(s => toNumber(s.trim()));
+    if (parts.length !== 2 || !isValidLatLng(parts[0], parts[1])) {
+      alert('Координаты неверные. Нажми «🔍 Найти» или укажи в формате «широта, долгота».');
+      return;
     }
-
-    const phoneInput = prompt('Телефон клиента (пусто — удалить):', order.client_phone || '');
-    if (phoneInput === null) return;
-    if (phoneInput.trim()) {
-      const normalized = normalizeUaPhone(phoneInput);
-      if (!normalized) {
+    const phoneRaw = document.getElementById('edit-ord-phone').value.trim();
+    let phone = null;
+    if (phoneRaw) {
+      phone = normalizeUaPhone(phoneRaw);
+      if (!phone) {
         alert('Телефон некорректен. Пример: +380501234567');
         return;
       }
-      patch.client_phone = normalized;
-    } else {
-      patch.client_phone = null;
     }
+    patch.address = address;
+    patch.lat = parts[0];
+    patch.lng = parts[1];
+    patch.client_phone = phone;
   }
 
-  const noteInput = prompt(isPickup ? 'Комментарий / что забираем:' : 'Комментарий / № заказа / сумма:', order.note || '');
-  if (noteInput === null) return;
-  patch.note = noteInput.trim() || null;
-
   try {
-    await sbRest(`orders?id=eq.${Number(orderId)}`, {
+    await sbRest(`orders?id=eq.${id}`, {
       method: 'PATCH',
       body: JSON.stringify(patch)
     });
     Object.assign(order, patch);
+    closeEditOrder();
     renderOrdersList();
     haptic('success');
 
     const inRoute = state.builtRouteSteps.some(st =>
-      Number(st.orderId) === Number(orderId) ||
-      (st.orderIds || []).map(Number).includes(Number(orderId))
+      Number(st.orderId) === id || (st.orderIds || []).map(Number).includes(id)
     );
-    if (inRoute) alert('Задача изменена. Чтобы маршрут показал новые данные, пересчитай его.');
+    if (inRoute) {
+      alert('Задача изменена. Нажми «Пересчитать маршрут», чтобы маршрут показал новые данные.');
+    }
   } catch (err) {
     alert('Ошибка сохранения задачи: ' + err.message);
   }
 }
-
-// Делаем функцию доступной из onclick в HTML
-window.editOrder = editOrder;
 
 export async function toggleOrderDelivered(orderId, markDelivered) {
   try {
@@ -401,6 +532,13 @@ export async function clearAllOrders() {
     alert('Ошибка очистки задач: ' + err.message);
   }
 }
+
+// Функции, которые вызываются из onclick в HTML
+window.editOrder = openEditOrder;
+window.closeEditOrder = closeEditOrder;
+window.findEditOrderAddress = findEditOrderAddress;
+window.saveEditOrder = saveEditOrder;
+window.toggleEditOrderWh = toggleEditOrderWh;
 
 // ---------- Реквизиты ФОП ----------
 
