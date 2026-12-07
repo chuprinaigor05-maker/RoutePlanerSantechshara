@@ -268,7 +268,7 @@ export function renderOrdersList() {
       : '';
 
        const secondary = [
-      (!isPickup && phone) ? `<a href="tel:${esc(phone)}" class="wh-btn wh-btn-nav" style="padding:6px 10px; font-size:12px; text-decoration:none; display:inline-block;">📞 Позвонить</a>` : '',
+      (!isPickup && phone) ? `<button type="button" class="wh-btn wh-btn-nav" style="padding:6px 10px; font-size:12px;" onclick="(function(){try{navigator.clipboard.writeText('${esc(phone)}')}catch(e){} window.location.href='tel:${esc(phone)}';})()">📞 Позвонить</button>` : '',
       (!isPickup && phone) ? `<button type="button" class="wh-btn wh-btn-map" style="padding:6px 10px; font-size:12px;" data-act="openChat" data-phone="${esc(phone)}">✈️ Чат</button>` : '',
       !isPickup ? `<button type="button" class="wh-btn wh-btn-edit" style="padding:6px 10px; font-size:12px;" data-act="openReq" data-phone="${esc(phone)}">💳 Реквизиты</button>` : '',
       canRoute ? `<button type="button" class="wh-btn wh-btn-edit" style="padding:6px 10px; font-size:12px;" onclick="window.editOrder(${Number(o.id)})">✏️ Изменить</button>` : '',
