@@ -263,6 +263,10 @@ export function renderOrdersList() {
         <button type="button" class="wh-btn wh-btn-edit" data-act="openReq" data-phone="${esc(phone)}">💳 Реквизиты</button>`
       : '';
 
+    const editAction = canRoute
+      ? `<button type="button" class="wh-btn wh-btn-edit" onclick="window.editOrder(${Number(o.id)})">✏️ Изменить</button>`
+      : '';
+
     return `
       <div class="order-card ${isDone ? 'done' : ''}">
         <div class="order-top">
@@ -275,6 +279,7 @@ export function renderOrdersList() {
             <div class="order-actions">
               <button type="button" class="wh-btn ${isDone ? 'wh-btn-edit' : 'wh-btn-map'}" data-act="toggleOrder" data-id="${Number(o.id)}" data-next="${isDone ? '0' : '1'}">${isDone ? '↩️ В работу' : '✅ Выполнено'}</button>
               ${clientActions}
+              ${editAction}
               <button type="button" class="wh-btn wh-btn-del" data-act="deleteOrder" data-id="${Number(o.id)}">🗑</button>
             </div>
           </div>
@@ -282,6 +287,76 @@ export function renderOrdersList() {
       </div>`;
   }).join('');
 }
+
+/** Редактирование задачи: адрес и координаты, телефон, комментарий. Для заборов со склада меняется только комментарий. */
+export async function editOrder(orderId) {
+  if (!canManageRoute()) return;
+  const order = state.orders.find(o => Number(o.id) === Number(orderId));
+  if (!order) return;
+  const isPickup = isPickupOnlyTask(order);
+  const patch = {};
+
+  if (!isPickup) {
+    const addrInput = prompt('Адрес клиента:', order.address || '');
+    if (addrInput === null) return;
+    const newAddress = addrInput.trim();
+    if (!newAddress) {
+      alert('Адрес не может быть пустым.');
+      return;
+    }
+
+    if (newAddress !== order.address) {
+      const coordsInput = prompt('Новые координаты "широта, долгота" (например: 50.4501, 30.5234). Без них адрес менять нельзя:', '');
+      if (coordsInput === null) return;
+      const parts = coordsInput.split(',').map(s => toNumber(s.trim()));
+      if (parts.length !== 2 || !isValidLatLng(parts[0], parts[1])) {
+        alert('Неверный формат координат. Пример: 50.4501, 30.5234');
+        return;
+      }
+      patch.address = newAddress;
+      patch.lat = parts[0];
+      patch.lng = parts[1];
+    }
+
+    const phoneInput = prompt('Телефон клиента (пусто — удалить):', order.client_phone || '');
+    if (phoneInput === null) return;
+    if (phoneInput.trim()) {
+      const normalized = normalizeUaPhone(phoneInput);
+      if (!normalized) {
+        alert('Телефон некорректен. Пример: +380501234567');
+        return;
+      }
+      patch.client_phone = normalized;
+    } else {
+      patch.client_phone = null;
+    }
+  }
+
+  const noteInput = prompt(isPickup ? 'Комментарий / что забираем:' : 'Комментарий / № заказа / сумма:', order.note || '');
+  if (noteInput === null) return;
+  patch.note = noteInput.trim() || null;
+
+  try {
+    await sbRest(`orders?id=eq.${Number(orderId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch)
+    });
+    Object.assign(order, patch);
+    renderOrdersList();
+    haptic('success');
+
+    const inRoute = state.builtRouteSteps.some(st =>
+      Number(st.orderId) === Number(orderId) ||
+      (st.orderIds || []).map(Number).includes(Number(orderId))
+    );
+    if (inRoute) alert('Задача изменена. Чтобы маршрут показал новые данные, пересчитай его.');
+  } catch (err) {
+    alert('Ошибка сохранения задачи: ' + err.message);
+  }
+}
+
+// Делаем функцию доступной из onclick в HTML
+window.editOrder = editOrder;
 
 export async function toggleOrderDelivered(orderId, markDelivered) {
   try {
