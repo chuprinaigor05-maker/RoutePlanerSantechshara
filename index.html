@@ -216,3 +216,94 @@
         <div style="font-size:15px; font-weight:700; margin-bottom:8px;">💳 Реквизиты ФОП для оплаты</div>
         <div class="input-group">
           <label>Название ФОП (для быстрого выбора)</label>
+          <input type="text" id="req-fop-name" placeholder="Например: ФОП Чуприна І.І. (Приват)">
+        </div>
+        <div class="input-group">
+          <label>Полный текст реквизитов (IBAN, ЄДРПОУ, назначение)</label>
+          <textarea id="req-fop-details" rows="4" style="width:100%; padding:10px; border-radius:10px; border:1px solid #d1d5db; font-family:inherit; font-size:13px; box-sizing:border-box;" placeholder="ФОП Чуприна Ігор Іванович&#10;ЄДРПОУ: 1234567890&#10;IBAN: UA00305299000002600...&#10;Призначення: Оплата за сантехніку"></textarea>
+        </div>
+        <button type="button" class="btn btn-primary" onclick="window.addRequisite()">➕ Сохранить реквизиты ФОП</button>
+        <div id="admin-requisites-list" style="margin-top:12px;"></div>
+      </div>
+
+      <div class="card">
+        <div style="font-size:15px; font-weight:700; margin-bottom:8px;">📡 Живой мониторинг машин</div>
+        <div id="admin-live-drivers"></div>
+      </div>
+
+      <div class="card">
+        <div style="font-size:15px; font-weight:700; margin-bottom:8px;">👥 Выдать доступ менеджеру / водителю</div>
+        <div class="input-group">
+          <label>Telegram ID сотрудника (можно узнать через @userinfobot)</label>
+          <input type="number" id="admin-new-tgid" placeholder="Например: 123456789">
+        </div>
+        <div class="input-group">
+          <label>Имя сотрудника</label>
+          <input type="text" id="admin-new-name" placeholder="Менеджер Олена">
+        </div>
+        <div class="input-group">
+          <label>Роль в системе</label>
+          <select id="admin-new-role">
+            <option value="manager">💼 Менеджер (добавление заказов и просмотр карты)</option>
+            <option value="driver">🚚 Водитель (маршруты и трансляция GPS)</option>
+            <option value="admin">👑 Администратор (полный доступ)</option>
+          </select>
+        </div>
+        <button type="button" class="btn btn-primary" onclick="window.addUserManually()">Сохранить сотрудника</button>
+      </div>
+
+      <div class="section-title">📋 Зарегистрированные пользователи</div>
+      <div id="admin-users-list"></div>
+    </div>
+  </div>
+
+  <!-- МОДАЛЬНОЕ ОКНО ВЫБОРА РЕКВИЗИТОВ ФОП -->
+  <div id="req-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.55); z-index:9999; align-items:flex-end; justify-content:center;">
+    <div style="background:var(--tg-theme-bg-color, #ffffff); color:var(--tg-theme-text-color, #111827); width:100%; max-width:500px; border-radius:18px 18px 0 0; padding:16px; max-height:80vh; overflow-y:auto; box-shadow:0 -4px 20px rgba(0,0,0,0.2);">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+        <div style="font-size:16px; font-weight:700;">💳 Выбери ФОП для отправки</div>
+        <button type="button" class="wh-btn wh-btn-del" onclick="window.closeRequisitesModal()">✕ Закрыть</button>
+      </div>
+      <div id="req-modal-hint" style="font-size:12px; color:#6b7280; margin-bottom:10px;">Нажми на нужный ФОП — реквизиты скопируются, и откроется чат с клиентом.</div>
+      <div id="req-modal-list"></div>
+    </div>
+  </div>
+
+  <!-- НИЖНЯЯ ПАНЕЛЬ НАВИГАЦИИ -->
+  <div class="tab-bar">
+    <button type="button" class="tab-btn active" id="tab-orders" onclick="window.switchTab('orders')">
+      <span class="tab-icon">📦</span>
+      <span>Заказы</span>
+    </button>
+    <button type="button" class="tab-btn" id="tab-map" onclick="window.switchTab('map')">
+      <span class="tab-icon">🗺️</span>
+      <span>Карта</span>
+    </button>
+    <button type="button" class="tab-btn" id="tab-warehouses" onclick="window.switchTab('warehouses')">
+      <span class="tab-icon">🏭</span>
+      <span>Склады (<span id="wh-count-tab">0</span>)</span>
+    </button>
+    <button type="button" class="tab-btn" id="tab-admin" style="display:none;" onclick="window.switchTab('admin')">
+      <span class="tab-icon">👑</span>
+      <span>Админ</span>
+    </button>
+  </div>
+
+  <script>
+    // Сворачивание и раскрытие формы «Добавить в план на сегодня»
+    window.toggleOrderForm = function () {
+      const body = document.getElementById('order-form-body');
+      const arrow = document.getElementById('order-form-arrow');
+      const isOpen = body.style.display !== 'none';
+      body.style.display = isOpen ? 'none' : 'block';
+      arrow.textContent = isOpen ? '▼' : '▲';
+    };
+    window.openOrderForm = function () {
+      document.getElementById('order-form-body').style.display = 'block';
+      document.getElementById('order-form-arrow').textContent = '▲';
+    };
+  </script>
+  <script type="module" src="./js/app.js?v=345"></script>
+  <script async defer src="https://maps.googleapis.com/maps/api/js?key=AIzaSyDD7_sEBPN1Lc3m6uGGIecmgvWyT-Io4fg&language=ru&region=UA&callback=initGoogleMap"></script>
+</body>
+</html>
