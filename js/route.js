@@ -360,6 +360,121 @@ export async function resetRoutePins() {
   await buildOptimalRoute();
 }
 
+// ---------- Порядок точек ----------
+
+/** Длина маршрута по прямой: старт → все точки → финиш (если выбран). */
+function routeLength(seq, startPos, endPoint) {
+  let total = 0;
+  let prev = startPos;
+  seq.forEach(nd => {
+    total += haversineDist(prev.lat, prev.lng, nd.lat, nd.lng);
+    prev = nd;
+  });
+  if (endPoint) total += haversineDist(prev.lat, prev.lng, endPoint.lat, endPoint.lng);
+  return total;
+}
+
+/** Клиент не стоит раньше всех своих складов. */
+function isFeasibleOrder(seq) {
+  const done = new Set();
+  for (const nd of seq) {
+    if (nd.type === 'warehouse') {
+      done.add(Number(nd.warehouseId));
+    } else if (nd.requiredWhIds.some(id => !done.has(id))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Улучшает порядок: разворот участков (2-opt) и перенос одной точки. Закреплённые точки не двигаются. */
+function improveOrder(seq, startPos, endPoint) {
+  let best = seq.slice();
+  let bestLen = routeLength(best, startPos, endPoint);
+  const n = best.length;
+
+  const hasPinBetween = (arr, a, b) => {
+    for (let k = Math.min(a, b); k <= Math.max(a, b); k++) {
+      if (arr[k].pinned) return true;
+    }
+    return false;
+  };
+
+  let improved = true;
+  let guard = 0;
+  while (improved && guard < 50) {
+    guard++;
+    improved = false;
+
+    // 2-opt: разворачиваем участок между двумя точками
+    for (let i = 0; i < n - 1; i++) {
+      for (let j = i + 1; j < n; j++) {
+        if (hasPinBetween(best, i, j)) continue;
+        const cand = [...best.slice(0, i), ...best.slice(i, j + 1).reverse(), ...best.slice(j + 1)];
+        if (!isFeasibleOrder(cand)) continue;
+        const len = routeLength(cand, startPos, endPoint);
+        if (len < bestLen - 1e-6) {
+          best = cand;
+          bestLen = len;
+          improved = true;
+        }
+      }
+    }
+
+    // Перенос одной точки на другое место
+    for (let i = 0; i < n; i++) {
+      if (best[i].pinned) continue;
+      for (let j = 0; j < n; j++) {
+        if (j === i || hasPinBetween(best, i, j)) continue;
+        const cand = best.slice();
+        const [moved] = cand.splice(i, 1);
+        cand.splice(j, 0, moved);
+        if (!isFeasibleOrder(cand)) continue;
+        const len = routeLength(cand, startPos, endPoint);
+        if (len < bestLen - 1e-6) {
+          best = cand;
+          bestLen = len;
+          improved = true;
+          break;
+        }
+      }
+    }
+  }
+  return best;
+}
+
+/**
+ * Порядок всех точек: жадно от старта (склад раньше своих клиентов),
+ * затем закреплённые точки ставятся на свои места и порядок улучшается.
+ */
+function planStepOrder(nodes, startPos, endPoint, pins) {
+  const remaining = [...nodes];
+  const seq = [];
+  const done = new Set();
+  let cur = startPos;
+
+  while (remaining.length) {
+    let bestIdx = -1;
+    let best = Infinity;
+    remaining.forEach((nd, idx) => {
+      if (nd.type === 'client' && nd.requiredWhIds.some(id => !done.has(id))) return;
+      const d = haversineDist(cur.lat, cur.lng, nd.lat, nd.lng);
+      if (d < best) {
+        best = d;
+        bestIdx = idx;
+      }
+    });
+    if (bestIdx < 0) break;
+    const nd = remaining.splice(bestIdx, 1)[0];
+    seq.push(nd);
+    if (nd.type === 'warehouse') done.add(Number(nd.warehouseId));
+    cur = nd;
+  }
+
+  const withPins = applyPins(seq, pins);
+  return improveOrder(withPins, startPos, endPoint);
+}
+
 export async function buildOptimalRoute() {
   if (!canManageRoute()) {
     alert('Строить маршрут может водитель или администратор.');
@@ -390,7 +505,6 @@ export async function buildOptimalRoute() {
 
     const requiredWhIds = new Set();
     activeTasks.forEach(o => usableWhIds(o).forEach(id => requiredWhIds.add(id)));
-    const pendingWarehouses = [...requiredWhIds].map(id => knownWh.get(id));
 
     const skipped = [];
     const pendingOrders = [];
@@ -411,95 +525,56 @@ export async function buildOptimalRoute() {
       }
     });
 
-    const visitedWhIds = new Set();
-    const steps = [];
-    let curLat = startPos.lat;
-    let curLng = startPos.lng;
-    const finishBias = endPoint ? 0.28 : 0;
+    // Узлы маршрута: один склад = одна точка, один клиент = одна точка
+    const nodes = [];
 
-    const scoreOf = (lat, lng) => {
-      const d = haversineDist(curLat, curLng, lat, lng);
-      const toFinish = endPoint ? haversineDist(lat, lng, endPoint.lat, endPoint.lng) : 0;
-      return d - toFinish * finishBias;
-    };
+    [...requiredWhIds].forEach(id => {
+      const wh = knownWh.get(id);
+      const linkedPickupTasks = pickupTasksByWh.get(id) || [];
+      const linkedTasks = activeTasks.filter(o => usableWhIds(o).includes(id));
+      const singlePickupOrderId = (linkedPickupTasks.length === 1 && linkedTasks.length === 1)
+        ? linkedPickupTasks[0].id
+        : null;
 
-    while (pendingWarehouses.length > 0 || pendingOrders.length > 0) {
-      const readyOrders = pendingOrders.filter(o =>
-        usableWhIds(o).every(id => visitedWhIds.has(id))
-      );
-
-      let best = null;
-      let bestScore = Infinity;
-
-      pendingWarehouses.forEach((wh, idx) => {
-        const s = scoreOf(wh.lat, wh.lng);
-        if (s < bestScore) { bestScore = s; best = { type: 'warehouse', item: wh, idx }; }
+      nodes.push({
+        type: 'warehouse',
+        warehouseId: id,
+        orderId: singlePickupOrderId,
+        orderIds: linkedTasks.map(o => Number(o.id)),
+        title: `Забрать товар: ${wh.name}`,
+        subtitle: '',
+        note: wh.note || '',
+        phone: wh.phone || '',
+        managerName: '',
+        lat: wh.lat,
+        lng: wh.lng,
+        done: false
       });
-      readyOrders.forEach((ord) => {
-        const s = scoreOf(ord.lat, ord.lng);
-        if (s < bestScore) { bestScore = s; best = { type: 'client', item: ord }; }
+    });
+
+    pendingOrders.forEach(ord => {
+      nodes.push({
+        type: 'client',
+        orderId: ord.id,
+        orderIds: [Number(ord.id)],
+        rawAddress: ord.address,
+        title: `Доставка №${ord.orderNum}: ${ord.address}`,
+        subtitle: ord.note || 'Отдать заказ клиенту',
+        note: '',
+        phone: ord.client_phone || '',
+        managerName: getManagerDisplayName(ord.manager_id),
+        lat: ord.lat,
+        lng: ord.lng,
+        done: false,
+        requiredWhIds: usableWhIds(ord)
       });
+    });
 
-      if (!best) break;
-
-      if (best.type === 'warehouse') {
-        const wh = best.item;
-        const whNumId = Number(wh.id);
-        visitedWhIds.add(whNumId);
-        pendingWarehouses.splice(best.idx, 1);
-
-        const linkedPickupTasks = pickupTasksByWh.get(whNumId) || [];
-        const totalLinked = activeTasks.filter(o => usableWhIds(o).includes(whNumId)).length;
-        const singlePickupOrderId = (linkedPickupTasks.length === 1 && totalLinked === 1)
-          ? linkedPickupTasks[0].id
-          : null;
-
-        steps.push({
-          type: 'warehouse',
-          warehouseId: whNumId,
-          orderId: singlePickupOrderId,
-          orderIds: activeTasks.filter(o => usableWhIds(o).includes(whNumId)).map(o => Number(o.id)),
-          title: `Забрать товар: ${wh.name}`,
-          subtitle: '',
-          note: wh.note || '',
-          phone: wh.phone || '',
-          managerName: '',
-          lat: wh.lat,
-          lng: wh.lng,
-          done: false
-        });
-        curLat = wh.lat;
-        curLng = wh.lng;
-      } else {
-        const ord = best.item;
-        pendingOrders.splice(pendingOrders.indexOf(ord), 1);
-
-        steps.push({
-          type: 'client',
-          orderId: ord.id,
-          orderIds: [Number(ord.id)],
-          rawAddress: ord.address,
-          title: `Доставка №${ord.orderNum}: ${ord.address}`,
-          subtitle: ord.note || 'Отдать заказ клиенту',
-          note: '',
-          phone: ord.client_phone || '',
-          managerName: getManagerDisplayName(ord.manager_id),
-          lat: ord.lat,
-          lng: ord.lng,
-          done: false
-        });
-        curLat = ord.lat;
-        curLng = ord.lng;
-      }
+    const steps = planStepOrder(nodes, startPos, endPoint, pins);
+    if (steps.length !== nodes.length) {
+      throw new Error('не удалось упорядочить точки');
     }
-
-    if (pendingOrders.length > 0) {
-      throw new Error(`не удалось поставить в маршрут ${pendingOrders.length} задач(и)`);
-    }
-
-    // Закреплённые вручную точки ставим на свои места
-    const pinnedSteps = applyPins(steps, pins);
-    steps.splice(0, steps.length, ...pinnedSteps);
+    steps.forEach(s => { delete s.requiredWhIds; });
 
     if (endPoint) {
       steps.push({
@@ -792,11 +867,12 @@ export function renderRouteStepsList() {
     if (phone) {
       contacts = `
         <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:5px;">
-          <button type="button" class="wh-btn wh-btn-map" style="padding:4px 8px; font-size:11px;" data-act="openChat" data-phone="${esc(phone)}">✈️ Чат (${esc(phone)})</button>
-          ${isClient ? `<button type="button" class="wh-btn wh-btn-edit" style="padding:4px 8px; font-size:11px;" data-act="openReq" data-phone="${esc(phone)}">💳 Реквизиты</button>` : ''}
+          <button type="button" class="wh-btn wh-btn-map" style="padding:4px 8px; font-size:11px;" data-act="openChat" data-phone="${esc(phone)}">✈️ Чат</button>
+          <button type="button" class="wh-btn wh-btn-map" style="padding:4px 8px; font-size:11px;" data-act="copy" data-text="${esc(phone)}">📞 Скопировать номер</button>
+          ${isClient ? `<button type="button" class="wh-btn wh-btn-edit" style="padding:4px 8px; font-size:11px;" data-act="openReq" data-phone="${esc(phone)}">💳 Отправить реквизиты</button>` : ''}
         </div>`;
     } else if (isClient) {
-      contacts = `<div style="margin-top:5px;"><button type="button" class="wh-btn wh-btn-edit" style="padding:4px 8px; font-size:11px;" data-act="openReq" data-phone="">💳 Скопировать реквизиты ФОП</button></div>`;
+      contacts = `<div style="margin-top:5px;"><button type="button" class="wh-btn wh-btn-edit" style="padding:4px 8px; font-size:11px;" data-act="openReq" data-phone="">💳 Реквизиты</button></div>`;
     }
 
     const moveButtons = (own && !isFinish)
