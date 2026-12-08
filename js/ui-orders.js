@@ -28,9 +28,12 @@ export function setTaskMode(mode) {
   const noteInput = document.getElementById('ord-note');
   const whLabel = document.getElementById('ord-wh-label');
   const submitBtn = document.getElementById('add-order-submit-btn');
+  const npGroup = document.getElementById('np-send-group');
 
   if (addrGroup) addrGroup.style.display = isPickup ? 'none' : 'block';
   if (phoneGroup) phoneGroup.style.display = isPickup ? 'none' : 'block';
+  if (npGroup) npGroup.style.display = isPickup ? 'block' : 'none';
+  if (!isPickup) resetNpFields();
 
   if (isPickup) {
     if (noteLabel) noteLabel.textContent = 'Что забираем / комментарий (на завтра)';
@@ -45,6 +48,21 @@ export function setTaskMode(mode) {
   }
 
   haptic('select');
+}
+
+/** Показывает выбор размера посылки, только если стоит галочка «Для отправки Новой почтой». */
+export function toggleNpSizeGroup() {
+  const on = document.getElementById('ord-np-send')?.checked === true;
+  const sizeGroup = document.getElementById('np-size-group');
+  if (sizeGroup) sizeGroup.style.display = on ? 'block' : 'none';
+}
+
+function resetNpFields() {
+  const cb = document.getElementById('ord-np-send');
+  if (cb) cb.checked = false;
+  const sz = document.getElementById('ord-np-size');
+  if (sz) sz.value = 'small';
+  toggleNpSizeGroup();
 }
 
 export function renderManagerSelect() {
@@ -169,6 +187,9 @@ export async function addOrder() {
     }
   }
 
+  const npSend = isPickup && document.getElementById('ord-np-send')?.checked === true;
+  const npSize = document.getElementById('ord-np-size')?.value === 'large' ? 'large' : 'small';
+
   const urgentEl = document.getElementById('ord-urgent');
   const isUrgent = urgentEl?.checked === true;
 
@@ -188,7 +209,9 @@ export async function addOrder() {
         lng,
         warehouse_ids: whIds,
         status: 'new',
-        manager_id: selectedManagerId ? Number(selectedManagerId) : null
+        manager_id: selectedManagerId ? Number(selectedManagerId) : null,
+        np_send: npSend,
+        np_size: npSize
       }])
     });
 
@@ -207,6 +230,7 @@ export async function addOrder() {
     document.getElementById('ord-coords-status').textContent = 'Введи минимум 3 буквы улицы (например: Старо..., Воло..., Героїв...)';
     state.selectedWhForOrder.clear();
     renderOrderWarehouseChips();
+    resetNpFields();
 
     haptic('success');
   } catch (err) {
@@ -238,6 +262,7 @@ export function renderOrdersList() {
 
   listEl.innerHTML = state.orders.map((o, idx) => {
     const isPickup = isPickupOnlyTask(o);
+    const isNpSend = isPickup && o.np_send === true;
     const whNames = (o.warehouse_ids || [])
       .map(id => state.warehouses.find(w => Number(w.id) === Number(id))?.name)
       .filter(Boolean);
@@ -245,10 +270,15 @@ export function renderOrdersList() {
     const phone = normalizeUaPhone(o.client_phone);
     const mgrName = getManagerDisplayName(o.manager_id);
 
+    const npBadge = isNpSend
+      ? `<span style="background:#fee2e2; color:#b91c1c; font-size:11px; font-weight:700; padding:2px 7px; border-radius:6px;">📮 НП · ${o.np_size === 'large' ? '🛋️ крупногабарит' : '📦 мелкий'}</span>`
+      : '';
+
     const badges = [
       isPickup
         ? '<span style="background:#fef3c7; color:#b45309; font-size:11px; font-weight:700; padding:2px 7px; border-radius:6px;">📦 Забор на завтра</span>'
         : '<span style="background:#ecfdf5; color:#047857; font-size:11px; font-weight:700; padding:2px 7px; border-radius:6px;">🏠 Доставка</span>',
+      npBadge,
       mgrName
         ? `<span style="background:#eff6ff; color:#1d4ed8; font-size:11px; font-weight:600; padding:2px 7px; border-radius:6px;">💼 ${esc(mgrName)}</span>`
         : ''
@@ -256,7 +286,7 @@ export function renderOrdersList() {
 
     // Для забора главное — склад и что забираем. Для доставки — адрес клиента.
     const title = isPickup
-      ? `🏭 ${whNames.join(', ') || 'Склад'}`
+      ? `🏭 ${whNames.join(', ') || 'Склад'}${isNpSend ? ' → 📮 Новая почта' : ''}`
       : (o.address || '');
 
     const note = o.note
@@ -267,14 +297,14 @@ export function renderOrdersList() {
       ? `<div style="font-size:11px; color:#6b7280; margin-top:4px;">🏭 Склады: ${esc(whNames.join(', '))}</div>`
       : '';
 
-       const secondary = [
+    const secondary = [
       (!isPickup && phone) ? `<button type="button" class="wh-btn wh-btn-nav" style="padding:6px 10px; font-size:12px;" onclick="(function(){try{navigator.clipboard.writeText('${esc(phone)}')}catch(e){} alert('Номер скопирован: ${esc(phone)}\\nОткрой звонилку и вставь номер.');})()">📞 Скопировать номер</button>` : '',
       (!isPickup && phone) ? `<button type="button" class="wh-btn wh-btn-map" style="padding:6px 10px; font-size:12px;" data-act="openChat" data-phone="${esc(phone)}">✈️ Чат</button>` : '',
       !isPickup ? `<button type="button" class="wh-btn wh-btn-edit" style="padding:6px 10px; font-size:12px;" data-act="openReq" data-phone="${esc(phone)}">💳 Реквизиты</button>` : '',
       canRoute ? `<button type="button" class="wh-btn wh-btn-edit" style="padding:6px 10px; font-size:12px;" onclick="window.editOrder(${Number(o.id)})">✏️ Изменить</button>` : '',
       `<button type="button" class="wh-btn wh-btn-del" style="padding:6px 9px; font-size:13px; margin-left:auto;" data-act="deleteOrder" data-id="${Number(o.id)}">🗑️</button>`
     ].join('');
-    
+
     return `
       <div class="order-card ${isDone ? 'done' : ''}" style="border:1px solid rgba(128,128,128,0.2); border-radius:12px; padding:10px; margin-bottom:8px; ${isDone ? 'opacity:0.55;' : ''}">
         <div style="display:flex; gap:10px; align-items:flex-start;">
@@ -545,6 +575,7 @@ window.closeEditOrder = closeEditOrder;
 window.findEditOrderAddress = findEditOrderAddress;
 window.saveEditOrder = saveEditOrder;
 window.toggleEditOrderWh = toggleEditOrderWh;
+window.toggleNpSizeGroup = toggleNpSizeGroup;
 
 // ---------- Реквизиты ФОП ----------
 
