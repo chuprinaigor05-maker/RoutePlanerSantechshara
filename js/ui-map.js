@@ -99,10 +99,11 @@ export function renderWarehousesOnMap() {
       position: { lat: w.lat, lng: w.lng },
       map: state.gmap,
       title: w.name,
+      label: w.is_np ? { text: 'НП', color: '#ffffff', fontWeight: 'bold', fontSize: '9px' } : undefined,
       icon: {
         path: google.maps.SymbolPath.CIRCLE,
-        scale: 7,
-        fillColor: '#2563eb',
+        scale: w.is_np ? 11 : 7,
+        fillColor: w.is_np ? '#dc2626' : '#2563eb',
         fillOpacity: 0.9,
         strokeColor: '#ffffff',
         strokeWeight: 2
@@ -112,9 +113,9 @@ export function renderWarehousesOnMap() {
     const phone = normalizeUaPhone(w.phone);
     const popupHtml = `
       <div style="color:#111827 !important; font-size:13px; max-width:235px; line-height:1.35;">
-        <div style="font-weight:700; color:#111827 !important;">🏭 ${esc(w.name)}</div>
+        <div style="font-weight:700; color:#111827 !important;">${w.is_np ? '📮 Новая почта: ' : '🏭 '}${esc(w.name)}</div>
         ${w.note ? `<div style="color:#b45309 !important; font-weight:600; margin-top:3px;">🔑 ${esc(w.note)}</div>` : ''}
-        ${w.phone ? `<div style="margin-top:4px; color:#111827 !important;">📞 <span style="user-select:all;font-weight:600;color:#111827 !important;">${esc(w.phone)}</span> ${phone ? `<button type="button" data-act="openChat" data-phone="${esc(phone)}" style="margin-left:4px;padding:2px 6px;border:none;border-radius:5px;background:#0ea5e9;color:#fff !important;font-size:11px;cursor:pointer;">✈️</button>` : ''}</div>` : ''}
+        ${w.phone ? `<div style="margin-top:4px; color:#111827 !important;">📞 <span style="user-select:all;font-weight:600;color:#111827 !important;">${esc(w.phone)}</span> ${phone ? `<button type="button" data-act="openChat" data-phone="${esc(phone)}" style="margin-left:4px;padding:2px 6px;border:none;border-radius:5px;background:#0ea5e9;color:#fff !important;font-size:11px;cursor:pointer;">✈️</button> <button type="button" data-act="copy" data-text="${esc(phone)}" style="margin-left:4px;padding:2px 6px;border:none;border-radius:5px;background:#059669;color:#fff !important;font-size:11px;cursor:pointer;">📋 Скопировать</button>` : ''}</div>` : ''}
         <button type="button" data-act="openNav" data-lat="${esc(w.lat)}" data-lng="${esc(w.lng)}" style="margin-top:7px;padding:5px 9px;border:none;border-radius:6px;background:#2563eb;color:#fff !important;font-size:12px;font-weight:600;cursor:pointer;">🧭 Поехать</button>
       </div>`;
 
@@ -179,7 +180,7 @@ function driverPopupHtml(driver, list, nextTarget, radius) {
         return `
           <div style="padding:6px 0; border-bottom:1px solid #e5e7eb; display:flex; justify-content:space-between; align-items:center; gap:6px;">
             <div style="flex:1; min-width:0;">
-              <div style="font-weight:600; font-size:12px; color:#111827 !important; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">🏭 ${esc(w.name)}</div>
+              <div style="font-weight:600; font-size:12px; color:#111827 !important; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${w.is_np ? '📮' : '🏭'} ${esc(w.name)}</div>
               <div style="font-size:11px; color:#4b5563 !important;">${w.distFromDriver.toFixed(1)} км • <span style="color:#d97706 !important; font-weight:600;">${esc(detourText)}</span></div>
             </div>
             <button type="button" data-act="orderFromWh" data-id="${Number(w.id)}" style="padding:4px 7px; border:none; border-radius:6px; background:#2563eb; color:#fff !important; font-size:11px; font-weight:600; cursor:pointer; white-space:nowrap;">+ Заказ</button>
@@ -298,7 +299,7 @@ export async function drawRouteOnMapAndList(startPos, steps, fitMap = true) {
     const pos = { lat: st.lat, lng: st.lng };
     bounds.extend(pos);
     const isFinish = st.type === 'finish';
-    const fillColor = isFinish ? '#f59e0b' : (st.type === 'warehouse' ? '#2563eb' : '#10b981');
+    const fillColor = isFinish ? '#f59e0b' : (st.type === 'warehouse' ? (st.isNp ? '#dc2626' : '#2563eb') : '#10b981');
     const m = new google.maps.Marker({
       position: pos,
       map: state.gmap,
@@ -320,7 +321,7 @@ export async function drawRouteOnMapAndList(startPos, steps, fitMap = true) {
       const mgrBlock = st.managerName ? `<div style="margin-top:3px; color:#2563eb !important; font-weight:600; font-size:12px;">💼 Менеджер: ${esc(st.managerName)}</div>` : '';
       const extraNote = st.note ? `<div style="margin-top:4px; color:#b45309 !important; font-weight:600;">🔑 ${esc(st.note)}</div>` : '';
       const phoneBlock = phone
-        ? `<div style="margin-top:4px; color:#111827 !important;">📞 <b style="color:#111827 !important;">${esc(phone)}</b> <button type="button" data-act="openChat" data-phone="${esc(phone)}" style="margin-left:4px; padding:2px 6px; border:none; border-radius:5px; background:#0ea5e9; color:#fff !important; font-size:11px; cursor:pointer;">✈️ Чат</button></div>`
+        ? `<div style="margin-top:6px; display:flex; gap:6px; flex-wrap:wrap;"><button type="button" data-act="openChat" data-phone="${esc(phone)}" style="padding:4px 8px; border:none; border-radius:5px; background:#0ea5e9; color:#fff !important; font-size:12px; cursor:pointer;">✈️ Чат</button><button type="button" data-act="copy" data-text="${esc(phone)}" style="padding:4px 8px; border:none; border-radius:5px; background:#059669; color:#fff !important; font-size:12px; cursor:pointer;">📞 Скопировать номер</button></div>`
         : '';
       state.sharedInfoWindow.setContent(`
         <div style="color:#111827 !important; font-size:13px; max-width:240px; line-height:1.35;">
