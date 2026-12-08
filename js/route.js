@@ -541,7 +541,8 @@ export async function buildOptimalRoute() {
         warehouseId: id,
         orderId: singlePickupOrderId,
         orderIds: linkedTasks.map(o => Number(o.id)),
-        title: `Забрать товар: ${wh.name}`,
+        title: wh.is_np ? `Забрать на Новой почте: ${wh.name}` : `Забрать товар: ${wh.name}`,
+        isNp: wh.is_np === true,
         subtitle: '',
         note: wh.note || '',
         phone: wh.phone || '',
@@ -850,7 +851,7 @@ export function renderRouteStepsList() {
   container.innerHTML = banner + state.builtRouteSteps.map((st, idx) => {
     const isFinish = st.type === 'finish';
     const isClient = st.type === 'client';
-    const icon = isFinish ? '🏁' : (st.type === 'warehouse' ? '🏭' : '🏠');
+    const icon = isFinish ? '🏁' : (st.type === 'warehouse' ? (st.isNp ? '📮' : '🏭') : '🏠');
     const badgeClass = isClient ? 'step-client' : 'step-wh';
     const badgeStyle = isFinish ? 'background:#f59e0b;' : '';
     const phone = normalizeUaPhone(st.phone);
