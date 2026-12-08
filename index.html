@@ -101,18 +101,6 @@
           <div class="wh-selector-grid" id="ord-wh-chips"></div>
         </div>
 
-        <!-- Только для забора со склада: отправка через Новую почту -->
-        <div class="input-group" id="np-send-group" style="display:none;">
-          <label style="display:flex; align-items:center; gap:8px;"><input type="checkbox" id="ord-np-send" style="width:auto;" onchange="window.toggleNpSizeGroup()"> 📮 Для отправки Новой почтой</label>
-          <div id="np-size-group" style="display:none; margin-top:8px;">
-            <label>Размер посылки</label>
-            <select id="ord-np-size">
-              <option value="small">📦 Мелкий товар</option>
-              <option value="large">🛋️ Крупногабарит</option>
-            </select>
-          </div>
-        </div>
-
         <button type="button" class="btn btn-primary" id="add-order-submit-btn" onclick="window.addOrder()">Добавить заказ в базу</button>
 
         </div>
@@ -210,11 +198,8 @@
             <label>Примечание / пароль на охране / ворота</label>
             <input type="text" id="wh-note" placeholder="Пароль на КПП, график, ворота...">
           </div>
-          <div class="input-group">
+                    <div class="input-group">
             <label style="display:flex; align-items:center; gap:8px;"><input type="checkbox" id="wh-is-np" style="width:auto;"> 📮 Отделение Новой почты</label>
-          </div>
-          <div class="input-group">
-            <label style="display:flex; align-items:center; gap:8px;"><input type="checkbox" id="wh-is-np-cargo" style="width:auto;"> 🛋️ Крупногабаритное отделение (без галочки — мелкое)</label>
           </div>
           <div class="form-actions">
             <button type="button" class="btn btn-primary" id="save-wh-btn" onclick="window.saveWarehouse()">Сохранить в облако</button>
@@ -286,8 +271,8 @@
       <div id="req-modal-list"></div>
     </div>
   </div>
-
-  <!-- МОДАЛЬНОЕ ОКНО РЕДАКТИРОВАНИЯ ЗАДАЧИ -->
+  
+ <!-- МОДАЛЬНОЕ ОКНО РЕДАКТИРОВАНИЯ ЗАДАЧИ -->
   <div id="edit-order-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.55); z-index:9999; align-items:flex-end; justify-content:center;">
     <div style="background:var(--tg-theme-bg-color, #ffffff); color:var(--tg-theme-text-color, #111827); width:100%; max-width:500px; border-radius:18px 18px 0 0; padding:16px; max-height:90vh; overflow-y:auto; box-shadow:0 -4px 20px rgba(0,0,0,0.2);">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
@@ -328,7 +313,7 @@
       <button type="button" class="btn btn-primary" onclick="window.saveEditOrder()">💾 Сохранить</button>
     </div>
   </div>
-
+  
   <!-- НИЖНЯЯ ПАНЕЛЬ НАВИГАЦИИ -->
   <div class="tab-bar">
     <button type="button" class="tab-btn active" id="tab-orders" onclick="window.switchTab('orders')">
@@ -363,7 +348,7 @@
       document.getElementById('order-form-arrow').textContent = '▲';
     };
   </script>
-  <script type="module" src="./js/app.js?v=346"></script>
+  <script type="module" src="./js/app.js?v=345"></script>
   <script async defer src="https://maps.googleapis.com/maps/api/js?key=AIzaSyDD7_sEBPN1Lc3m6uGGIecmgvWyT-Io4fg&language=ru&region=UA&callback=initGoogleMap"></script>
 </body>
 </html>
