@@ -198,6 +198,9 @@
             <label>Примечание / пароль на охране / ворота</label>
             <input type="text" id="wh-note" placeholder="Пароль на КПП, график, ворота...">
           </div>
+                    <div class="input-group">
+            <label style="display:flex; align-items:center; gap:8px;"><input type="checkbox" id="wh-is-np" style="width:auto;"> 📮 Отделение Новой почты</label>
+          </div>
           <div class="form-actions">
             <button type="button" class="btn btn-primary" id="save-wh-btn" onclick="window.saveWarehouse()">Сохранить в облако</button>
             <button type="button" class="btn btn-outline" id="cancel-edit-btn" style="display:none; width:auto; padding:0 14px;" onclick="window.resetWhForm()">Отмена</button>
