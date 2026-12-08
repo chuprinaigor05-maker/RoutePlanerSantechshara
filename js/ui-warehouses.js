@@ -59,7 +59,7 @@ export function renderWarehousesList() {
 
     return `
       <div class="wh-item">
-        <div class="wh-header"><div class="wh-name">🏭 ${esc(w.name)}</div></div>
+        <div class="wh-name">${w.is_np ? '📮 Новая почта: ' : '🏭 '}${esc(w.name)}</div>
         ${w.note ? `<div class="wh-note-badge">🔑 ${esc(w.note)}</div>` : ''}
         ${w.phone ? `
           <div class="wh-phone-row">
@@ -89,6 +89,7 @@ export async function saveWarehouse() {
   const phone = document.getElementById('wh-phone').value.trim();
   const coordsRaw = document.getElementById('wh-coords').value.trim();
   const note = document.getElementById('wh-note').value.trim();
+  const isNp = document.getElementById('wh-is-np')?.checked === true;
 
   if (!name || !coordsRaw) {
     alert('Укажи название склада и координаты!');
@@ -105,12 +106,12 @@ export async function saveWarehouse() {
     return;
   }
 
-  const body = JSON.stringify({ name, phone, lat, lng, note });
+  const body = JSON.stringify({ name, phone, lat, lng, note, is_np: isNp });
   try {
     if (editId) {
       await sbRest(`warehouses?id=eq.${Number(editId)}`, { method: 'PATCH', body });
     } else {
-      await sbRest('warehouses', { method: 'POST', body: JSON.stringify([{ name, phone, lat, lng, note }]) });
+      await sbRest('warehouses', { method: 'POST', body: JSON.stringify([{ name, phone, lat, lng, note, is_np: isNp }]) });
     }
     resetWhForm();
     haptic('success');
@@ -129,6 +130,7 @@ export function editWarehouse(id) {
   document.getElementById('wh-phone').value = w.phone || '';
   document.getElementById('wh-coords').value = `${w.lat}, ${w.lng}`;
   document.getElementById('wh-note').value = w.note || '';
+  document.getElementById('wh-is-np').checked = w.is_np === true;
   document.getElementById('form-title').textContent = `✏️ Редактировать: ${w.name}`;
   document.getElementById('save-wh-btn').textContent = 'Сохранить изменения';
   document.getElementById('cancel-edit-btn').style.display = 'inline-flex';
@@ -179,6 +181,7 @@ export function resetWhForm() {
   document.getElementById('wh-phone').value = '';
   document.getElementById('wh-coords').value = '';
   document.getElementById('wh-note').value = '';
+  document.getElementById('wh-is-np').checked = false;
   document.getElementById('form-title').textContent = '➕ Добавить новый склад';
   document.getElementById('save-wh-btn').textContent = 'Сохранить в облако';
   document.getElementById('cancel-edit-btn').style.display = 'none';
