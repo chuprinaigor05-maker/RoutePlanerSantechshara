@@ -2,7 +2,7 @@ import {
   state, sbRest, haptic, getEffectiveRadiusKm, isDriverOnline, canBroadcastLocation, showToast
 } from './state.js';
 import { esc, formatTime, isValidLatLng } from './utils.js';
-import { hydrateSharedRouteFromDrivers, getOwnRoutePayload } from './route.js';
+import { hydrateSharedRouteFromDrivers, getOwnRoutePayload, checkArrival } from './route.js';
 
 let driversMapCallback = null;
 let refreshDriverPopupCallback = null;
@@ -224,6 +224,8 @@ export async function pingDriverLocation(reasonLabel = '', fallbackCoords = null
 
   navigator.geolocation.getCurrentPosition(
     async (pos) => {
+      // Рядом со следующей точкой — отмечаем приезд (до записи, чтобы отметка ушла вместе с позицией).
+      await checkArrival(pos.coords.latitude, pos.coords.longitude).catch(e => console.warn('arrival:', e));
       await writeLocationToSupabase(pos.coords.latitude, pos.coords.longitude, pos.coords.speed, reasonLabel);
     },
     async () => {

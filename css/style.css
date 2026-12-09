@@ -339,6 +339,9 @@ input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--accent);
 .next-card .step-title { font-size: 17px; }
 .next-actions { display: flex; gap: 8px; margin-top: 14px; }
 .next-actions .btn { flex: 1; }
+.arrival-btn { width: 100%; margin-top: 8px; padding: 10px; font-size: 14px; }
+.arrival-note { margin-top: 10px; padding: 9px 12px; border-radius: 12px; background: var(--green-soft); color: var(--green); font-size: 14px; font-weight: 600; text-align: center; }
+.step-timing { color: var(--hint); }
 
 .route-step {
   display: flex;

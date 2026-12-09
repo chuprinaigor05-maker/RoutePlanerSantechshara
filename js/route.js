@@ -1,7 +1,7 @@
 import { CONFIG } from './config.js';
 import {
   state, sbRest, getToday, haptic, canManageRoute, isPickupOnlyTask,
-  getManagerDisplayName
+  getManagerDisplayName, showToast
 } from './state.js';
 import { esc, toNumber, haversineDist, normalizeUaPhone, isValidLatLng } from './utils.js';
 import { notify } from './notify.js';
@@ -138,6 +138,7 @@ function buildRoutePayload() {
     start: state.activeRouteStart,
     steps,
     stats: state.activeRouteStats,
+    startedAt: state.routeStartedAt || null,
     updatedAt: new Date().toISOString()
   };
 }
@@ -189,6 +190,7 @@ export function resetLocalRoute() {
   state.activeRouteStart = null;
   state.activeRouteStats = '';
   state.activeRouteDate = null;
+  state.routeStartedAt = null;
   state.routeOwnerId = null;
   state.lastRouteKey = null;
   clearMapOverlaysCallback?.();
@@ -225,7 +227,7 @@ export function hydrateSharedRouteFromDrivers() {
   const steps = liveRouteSteps(source);
   const key = JSON.stringify([
     source.driver_id, rd.date,
-    steps.map(s => [s.type, s.lat, s.lng, Boolean(s.done), s.orderId ?? null, Boolean(s.pinned), s.pinPos ?? null])
+    steps.map(s => [s.type, s.lat, s.lng, Boolean(s.done), s.orderId ?? null, Boolean(s.pinned), s.pinPos ?? null, s.arrivedAt ?? null])
   ]);
   if (key === state.lastRouteKey) return; // ничего не изменилось — не перерисовываем карту
 
@@ -234,6 +236,7 @@ export function hydrateSharedRouteFromDrivers() {
   state.activeRouteStart = rd.start || CONFIG.DEFAULT_START;
   state.activeRouteStats = rd.stats || '';
   state.activeRouteDate = rd.date;
+  state.routeStartedAt = Number(rd.startedAt) || null;
   state.routeOwnerId = Number(source.driver_id);
 
   renderRouteUI();
@@ -789,6 +792,24 @@ export async function buildOptimalRoute({ auto = false } = {}) {
       });
     }
 
+    // Если водитель уже на месте следующей точки, отметка приезда не должна потеряться при перестроении.
+    const arrivedByKey = new Map(
+      state.builtRouteSteps
+        .filter(s => !s.done && s.arrivedAt)
+        .map(s => [stepPlaceKey(s), s.arrivedAt])
+    );
+    steps.forEach(s => {
+      if (!s.done && arrivedByKey.has(stepPlaceKey(s))) s.arrivedAt = arrivedByKey.get(stepPlaceKey(s));
+    });
+    // Водитель уже стоит на точке — она остаётся следующей, остальное считается после неё.
+    const hereIdx = steps.findIndex(s => !s.done && s.arrivedAt && s.type !== 'finish');
+    if (hereIdx > keptDone.length) {
+      const [here] = steps.splice(hereIdx, 1);
+      steps.splice(keptDone.length, 0, here);
+    }
+    // Отсчёт для первой точки — с момента построения маршрута; при обновлении идущего маршрута не сбрасываем.
+    if (!keptDone.length || !state.routeStartedAt) state.routeStartedAt = Date.now();
+
     state.builtRouteSteps = steps;
     relabelRouteSteps();
     state.activeRouteStart = startPos;
@@ -898,6 +919,97 @@ async function estimateArrival(from, to) {
   return { minutes, eta };
 }
 
+// ── Учёт времени: дорога и время на месте ────────────────────────────────────
+
+const ARRIVE_RADIUS_M = 150;            // ближе — считаем, что водитель приехал
+const FIRST_POINT_MAX_MS = 4 * 3600000; // первая точка дня: дольше 4 ч от построения — не показываем
+
+/** Ключ места точки — чтобы не потерять отметку приезда при перестроении маршрута. */
+function stepPlaceKey(st) {
+  return `${st.type}|${Number(st.lat).toFixed(5)}|${Number(st.lng).toFixed(5)}`;
+}
+
+/** Индекс точки, к которой водитель едет сейчас. */
+function currentStepIdx() {
+  return state.builtRouteSteps.findIndex(s => !s.done && s.type !== 'finish');
+}
+
+function fmtDuration(ms) {
+  const min = Math.max(1, Math.round(ms / 60000));
+  if (min < 60) return `${min} мин`;
+  const h = Math.floor(min / 60);
+  const m = min % 60;
+  return m ? `${h} ч ${m} мин` : `${h} ч`;
+}
+
+/**
+ * Время по выполненной точке: от выполнения предыдущей точки (или построения маршрута)
+ * до выполнения этой. Если был отмечен приезд — делим на дорогу и время на месте.
+ */
+export function stepTiming(idx) {
+  const steps = state.builtRouteSteps;
+  const st = steps[idx];
+  if (!st?.doneAt) return null;
+  const prevTimes = steps
+    .filter(s => s !== st && s.doneAt && s.doneAt <= st.doneAt)
+    .map(s => s.doneAt);
+  const isFirst = prevTimes.length === 0;
+  const from = isFirst ? state.routeStartedAt : Math.max(...prevTimes);
+  if (!from || st.doneAt < from) return null;
+  if (isFirst && st.doneAt - from > FIRST_POINT_MAX_MS) return null;
+
+  const total = st.doneAt - from;
+  const arrived = st.arrivedAt && st.arrivedAt >= from && st.arrivedAt <= st.doneAt ? st.arrivedAt : null;
+  return {
+    isFirst,
+    total,
+    drive: arrived ? arrived - from : null,
+    onsite: arrived ? st.doneAt - arrived : null
+  };
+}
+
+export function stepTimingText(idx) {
+  const t = stepTiming(idx);
+  if (!t) return '';
+  if (t.drive !== null) return `🚗 в дороге ${fmtDuration(t.drive)} · 📦 на месте ${fmtDuration(t.onsite)}`;
+  return `⏱ ${fmtDuration(t.total)} ${t.isFirst ? 'с начала маршрута' : 'с прошлой точки'}`;
+}
+
+function timeLabel(ms) {
+  return new Date(ms).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+}
+
+/** Отмечает приезд на текущую точку (кнопка «📍 На месте» или автоматически по GPS). */
+async function setArrived(idx, auto) {
+  const st = state.builtRouteSteps[idx];
+  if (!st || st.done || st.arrivedAt) return;
+  st.arrivedAt = Date.now();
+  haptic(auto ? 'light' : 'select');
+  showToast(auto ? `📍 Вы на месте — приезд отмечен в ${timeLabel(st.arrivedAt)}` : '📍 Приезд отмечен');
+  try {
+    await commitRouteChange();
+  } catch (e) {
+    console.warn('Не удалось сохранить приезд:', e);
+  }
+}
+
+export async function markArrived(idx) {
+  if (!isOwnRoute() || !canManageRoute()) return;
+  if (idx !== currentStepIdx()) return;
+  await setArrived(idx, false);
+}
+
+/** Вызывается при каждой новой позиции водителя: рядом со следующей точкой — отмечаем приезд. */
+export async function checkArrival(lat, lng) {
+  if (!isOwnRoute() || !canManageRoute() || state.routeBusy) return;
+  if (!isValidLatLng(lat, lng)) return;
+  const idx = currentStepIdx();
+  const st = state.builtRouteSteps[idx];
+  if (!st || st.arrivedAt || !isValidLatLng(st.lat, st.lng)) return;
+  if (haversineDist(lat, lng, st.lat, st.lng) * 1000 > ARRIVE_RADIUS_M) return;
+  await setArrived(idx, true);
+}
+
 /** Уведомление о выполненной точке и о следующей точке с примерным временем. */
 async function notifyPointDone(idx) {
   const st = state.builtRouteSteps[idx];
@@ -920,6 +1032,7 @@ async function notifyPointDone(idx) {
     kind: st.type === 'warehouse' ? 'warehouse' : 'client',
     title: st.title,
     order_ids: orderIdsForStep(st),
+    timing_text: stepTimingText(idx) || null,
     next
   });
 }
@@ -943,6 +1056,12 @@ export async function toggleStepDone(idx) {
       ordersChangedCallback?.(); // список задач сразу показывает новую отметку
     }
     st.done = next;
+    if (next) {
+      st.doneAt = Date.now();
+    } else {
+      delete st.doneAt;
+      delete st.arrivedAt;
+    }
     await syncRouteToCloud();
     haptic('light');
     if (next && st.type !== 'finish') notifyPointDone(idx).catch(e => console.warn('notify:', e));
@@ -972,6 +1091,12 @@ export async function syncStepsWithOrder(orderId, delivered) {
     const next = delivered ? allDone : false;
     if (Boolean(st.done) !== next) {
       st.done = next;
+      if (next) {
+        st.doneAt = Date.now();
+      } else {
+        delete st.doneAt;
+        delete st.arrivedAt;
+      }
       changed = true;
     }
   });
@@ -1120,6 +1245,14 @@ function nextStepHtml(idx) {
   const st = state.builtRouteSteps[idx];
   const own = isOwnRoute();
   const extra = contactButtons(st) + moveButtons(idx);
+  let arrival = '';
+  if (st.type !== 'finish') {
+    if (st.arrivedAt) {
+      arrival = `<div class="arrival-note">📍 На месте с ${esc(timeLabel(st.arrivedAt))}</div>`;
+    } else if (own) {
+      arrival = `<button type="button" class="btn btn-outline arrival-btn" data-act="markArrived" data-idx="${idx}">📍 Я на месте</button>`;
+    }
+  }
   return `
     <div class="next-label">Следующая точка</div>
     <div class="card next-card">
@@ -1134,6 +1267,7 @@ function nextStepHtml(idx) {
         <button type="button" class="btn btn-primary" data-act="openNav" data-lat="${esc(st.lat)}" data-lng="${esc(st.lng)}">🧭 Навигатор</button>
         ${own ? `<button type="button" class="btn btn-success" data-act="toggleStep" data-idx="${idx}">✅ Готово</button>` : ''}
       </div>
+      ${arrival}
       ${extra.trim() ? `<div class="act-row" style="margin-top:10px;">${extra}</div>` : ''}
     </div>`;
 }
@@ -1156,7 +1290,7 @@ function compactStepHtml(idx) {
       <div class="step-num ${stepNumClass(st)}">${st.done ? '✓' : (isFinish ? '🏁' : idx + 1)}</div>
       <div class="step-body">
         <div class="step-title">${stepIcon(st)} ${esc(stepDisplayTitle(st))}</div>
-        ${st.done ? '' : stepInfoHtml(st)}
+        ${st.done ? (stepTimingText(idx) ? `<div class="step-sub step-timing">${esc(stepTimingText(idx))}</div>` : '') : stepInfoHtml(st)}
         ${extra.trim() ? `<div class="step-actions">${extra}</div>` : ''}
       </div>
       <div class="step-side">${nav}${toggle}</div>

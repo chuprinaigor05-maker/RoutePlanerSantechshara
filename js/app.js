@@ -7,7 +7,7 @@ import {
   handleSafeAddressInput, pickKyivPrediction, selectGeoCandidate, geocodeClientAddress
 } from './geo.js';
 import {
-  registerRouteCallbacks, buildOptimalRoute, toggleStepDone, renderRouteUI
+  registerRouteCallbacks, buildOptimalRoute, toggleStepDone, renderRouteUI, markArrived
 } from './route.js';
 import {
   registerGpsCallbacks, updateDriverRadiusUI, saveAndApplyDriverRadius,
@@ -92,6 +92,7 @@ const ACTIONS = {
   focus: (ds) => focusPoint(ds.lat, ds.lng),
   copy: (ds, el) => copyWithFeedback(ds.text, el),
   toggleStep: (ds) => toggleStepDone(Number(ds.idx)),
+  markArrived: (ds) => markArrived(Number(ds.idx)),
   toggleOrder: (ds) => toggleOrderDelivered(Number(ds.id), ds.next === '1'),
   deleteOrder: (ds) => deleteOrder(Number(ds.id)),
   editWh: (ds) => editWarehouse(Number(ds.id)),
@@ -127,6 +128,8 @@ document.addEventListener('change', (e) => {
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && state.currentUser) {
     refreshAllSyncState().catch(() => {});
+    // Вернулись в приложение (например, из навигатора) — сразу берём позицию, чтобы поймать приезд.
+    pingDriverLocation('возврат').catch(() => {});
   }
 });
 

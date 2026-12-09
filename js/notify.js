@@ -32,6 +32,9 @@ export async function notify(type, orderId, actorId, extra = {}) {
       console.warn('notify: не доставлено', res);
       return { ok: false, error: 'не доставлено получателю' };
     }
+    if (res?.sent === 0) {
+      return { ok: false, error: 'нет получателей (в базе нет водителя)' };
+    }
     return { ok: true };
   } catch (err) {
     console.warn('notify error:', err);
