@@ -320,7 +320,8 @@ function relabelRouteSteps() {
       const labels = linked.map(o => {
         if (isPickupOnlyTask(o)) {
           const mgr = getManagerDisplayName(o.manager_id);
-          return `📦 На завтра (${o.note || 'в машину'}${mgr ? ` • ${mgr}` : ''})`;
+          const what = `${o.note || 'в машину'}${mgr ? ` • ${mgr}` : ''}`;
+          return o.np_send === true ? `📮 На отправку НП (${what})` : `📦 На завтра (${what})`;
         }
         const num = numByOrder.get(Number(o.id));
         const short = (o.address || '').split(',')[0];
@@ -374,18 +375,42 @@ function routeLength(seq, startPos, endPoint) {
   return total;
 }
 
-/** Клиент не стоит раньше всех своих складов. */
+/** Клиент (и отправка НП) не стоит раньше всех своих складов. */
 function isFeasibleOrder(seq) {
   const done = new Set();
   for (const nd of seq) {
     if (nd.type === 'warehouse') {
       done.add(Number(nd.warehouseId));
-    } else if (nd.requiredWhIds.some(id => !done.has(id))) {
+    } else if ((nd.requiredWhIds || []).some(id => !done.has(id))) {
       return false;
     }
   }
   return true;
 }
+
+/**
+ * Сколько км добавит точка node, если вставить её в готовый порядок seq наилучшим образом
+ * (не раньше последнего нужного ей склада). Быстрая оценка для отбора отделений НП.
+ */
+function cheapestInsertionKm(seq, startPos, endPoint, node) {
+  const required = new Set(node.requiredWhIds || []);
+  let minIdx = 0;
+  seq.forEach((nd, i) => {
+    if (nd.type === 'warehouse' && required.has(Number(nd.warehouseId))) minIdx = i + 1;
+  });
+  const pts = [startPos, ...seq, ...(endPoint ? [endPoint] : [])];
+  let best = Infinity;
+  for (let i = minIdx; i <= seq.length; i++) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    let add = haversineDist(a.lat, a.lng, node.lat, node.lng);
+    if (b) add += haversineDist(node.lat, node.lng, b.lat, b.lng) - haversineDist(a.lat, a.lng, b.lat, b.lng);
+    best = Math.min(best, add);
+  }
+  return best;
+}
+
+const NP_CANDIDATES = 5; // сколько ближайших к маршруту отделений НП проверять полным пересчётом
 
 /** Улучшает порядок: разворот участков (2-opt) и перенос одной точки. Закреплённые точки не двигаются. */
 function improveOrder(seq, startPos, endPoint) {
@@ -457,7 +482,7 @@ function planStepOrder(nodes, startPos, endPoint, pins) {
     let bestIdx = -1;
     let best = Infinity;
     remaining.forEach((nd, idx) => {
-      if (nd.type === 'client' && nd.requiredWhIds.some(id => !done.has(id))) return;
+      if ((nd.requiredWhIds || []).some(id => !done.has(id))) return;
       const d = haversineDist(cur.lat, cur.lng, nd.lat, nd.lng);
       if (d < best) {
         best = d;
@@ -542,7 +567,9 @@ export async function buildOptimalRoute() {
       const wh = knownWh.get(id);
       const linkedPickupTasks = pickupTasksByWh.get(id) || [];
       const linkedTasks = activeTasks.filter(o => usableWhIds(o).includes(id));
-      const singlePickupOrderId = (linkedPickupTasks.length === 1 && linkedTasks.length === 1)
+      // Забор для отправки НП закрывается не на складе, а в отделении Новой почты.
+      const singlePickupOrderId = (linkedPickupTasks.length === 1 && linkedTasks.length === 1 &&
+        linkedPickupTasks[0].np_send !== true)
         ? linkedPickupTasks[0].id
         : null;
 
@@ -590,9 +617,70 @@ export async function buildOptimalRoute() {
       .filter(p => !visitedSteps.some(v => stepKey(v) === p.key))
       .map(p => ({ ...p, pos: Math.max(1, p.pos - shift) }));
 
-    const planned = planStepOrder(nodes, startPos, endPoint, planPins);
-    if (planned.length !== nodes.length) {
-      throw new Error('не удалось упорядочить точки');
+    // Отправка Новой почтой: забранный товар везём в отделение НП, выбранное по пути.
+    const npTasks = activeTasks.filter(o =>
+      isPickupOnlyTask(o) && o.np_send === true && usableWhIds(o).length > 0
+    );
+    const npBranches = state.warehouses.filter(w => w.is_np === true && isValidLatLng(w.lat, w.lng));
+    let npWarning = '';
+    let npTemplate = null;
+    if (npTasks.length && !npBranches.length) {
+      npWarning = `${npTasks.length} посылок(ки) для Новой почты: в базе складов нет отделений НП — добавь склад с галочкой «📮 Отделение Новой почты»`;
+    } else if (npTasks.length) {
+      const npIds = npTasks.map(o => Number(o.id));
+      const needWh = new Set();
+      npTasks.forEach(o => usableWhIds(o).forEach(id => { if (!visitedWhIds.has(id)) needWh.add(id); }));
+      npTemplate = {
+        type: 'np_drop',
+        orderId: null,
+        orderIds: npIds,
+        closeOrderIds: npIds, // при отметке «Выполнено» эти задачи закрываются
+        isNp: true,
+        subtitle: 'Сдать: ' + npTasks
+          .map(o => `${o.np_size === 'large' ? '🛋️' : '📦'} ${o.note || 'посылка'}`)
+          .join(', '),
+        managerName: '',
+        done: false,
+        requiredWhIds: [...needWh]
+      };
+    }
+
+    let planned;
+    if (npTemplate) {
+      // Отбираем несколько отделений с наименьшим крюком и для каждого считаем маршрут целиком.
+      const base = planStepOrder(nodes, startPos, endPoint, planPins);
+      const candidates = npBranches
+        .map(b => {
+          const node = {
+            ...npTemplate,
+            npBranchId: Number(b.id),
+            title: `Отправить Новой почтой: ${b.name}`,
+            note: b.note || '',
+            phone: b.phone || '',
+            lat: b.lat,
+            lng: b.lng
+          };
+          return { node, cost: cheapestInsertionKm(base, startPos, endPoint, node) };
+        })
+        .sort((a, b) => a.cost - b.cost)
+        .slice(0, NP_CANDIDATES);
+
+      let bestLen = Infinity;
+      candidates.forEach(({ node }) => {
+        const plan = planStepOrder([...nodes, node], startPos, endPoint, planPins);
+        if (plan.length !== nodes.length + 1) return;
+        const len = routeLength(plan, startPos, endPoint);
+        if (len < bestLen) {
+          bestLen = len;
+          planned = plan;
+        }
+      });
+      if (!planned) throw new Error('не удалось упорядочить точки');
+    } else {
+      planned = planStepOrder(nodes, startPos, endPoint, planPins);
+      if (planned.length !== nodes.length) {
+        throw new Error('не удалось упорядочить точки');
+      }
     }
     planned.forEach(s => {
       delete s.requiredWhIds;
@@ -627,6 +715,7 @@ export async function buildOptimalRoute() {
     haptic('success');
 
     const warnings = [];
+    if (npWarning) warnings.push(npWarning);
     if (missingWhCount) warnings.push(`${missingWhCount} задач(и) ссылаются на удалённый склад — склад не учтён`);
     if (skipped.length) warnings.push(`${skipped.length} задач(и) не попали в маршрут (нет координат или склада)`);
     warnings.push(...checkPinnedDependencies(steps));
@@ -753,13 +842,18 @@ export async function toggleStepDone(idx) {
   const next = !st.done;
   state.routeBusy = true;
   try {
-    if (st.orderId) {
-      await sbRest(`orders?id=eq.${Number(st.orderId)}`, {
+    // Какие задачи закрывает этот шаг: одна (orderId) или несколько (отправка НП).
+    const closeIds = Array.isArray(st.closeOrderIds)
+      ? st.closeOrderIds.map(Number).filter(Number.isFinite)
+      : (st.orderId ? [Number(st.orderId)] : []);
+    if (closeIds.length) {
+      await sbRest(`orders?id=in.(${closeIds.join(',')})`, {
         method: 'PATCH',
         body: JSON.stringify({ status: next ? 'delivered' : 'new' })
       });
-      const order = state.orders.find(o => Number(o.id) === Number(st.orderId));
-      if (order) order.status = next ? 'delivered' : 'new';
+      state.orders
+        .filter(o => closeIds.includes(Number(o.id)))
+        .forEach(o => { o.status = next ? 'delivered' : 'new'; });
     }
     st.done = next;
     await syncRouteToCloud();
@@ -874,9 +968,10 @@ export function renderRouteStepsList() {
   container.innerHTML = banner + state.builtRouteSteps.map((st, idx) => {
     const isFinish = st.type === 'finish';
     const isClient = st.type === 'client';
-    const icon = isFinish ? '🏁' : (st.type === 'warehouse' ? (st.isNp ? '📮' : '🏭') : '🏠');
+    const isNpDrop = st.type === 'np_drop';
+    const icon = isFinish ? '🏁' : (isNpDrop ? '📮' : (st.type === 'warehouse' ? (st.isNp ? '📮' : '🏭') : '🏠'));
     const badgeClass = isClient ? 'step-client' : 'step-wh';
-    const badgeStyle = isFinish ? 'background:#f59e0b;' : '';
+    const badgeStyle = isFinish ? 'background:#f59e0b;' : (isNpDrop ? 'background:#dc2626;' : '');
     const phone = normalizeUaPhone(st.phone);
 
     const managerRow = st.managerName
