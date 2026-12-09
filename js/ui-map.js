@@ -299,7 +299,7 @@ export async function drawRouteOnMapAndList(startPos, steps, fitMap = true) {
     const pos = { lat: st.lat, lng: st.lng };
     bounds.extend(pos);
     const isFinish = st.type === 'finish';
-    const fillColor = isFinish ? '#f59e0b' : (st.type === 'warehouse' ? (st.isNp ? '#dc2626' : '#2563eb') : '#10b981');
+    const fillColor = isFinish ? '#f59e0b' : (st.type === 'np' || (st.type === 'warehouse' && st.isNp)) ? '#dc2626' : (st.type === 'warehouse' ? '#2563eb' : '#10b981');
     const m = new google.maps.Marker({
       position: pos,
       map: state.gmap,

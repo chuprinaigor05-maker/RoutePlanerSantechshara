@@ -11,58 +11,91 @@ import { notify } from './notify.js';
 // Выбирать менеджера задачи может только администратор
 const canPickManager = () => state.currentUser?.role === 'admin' || state.currentUser?.is_admin === true;
 
+// Выбранное отделение Новой почты для режима «Новая почта» (одно на задачу)
+let selectedNpBranchId = null;
+
+const SUBMIT_LABELS = {
+  delivery: 'Добавить заказ в базу',
+  pickup: 'Добавить забор со склада (на завтра)',
+  np: 'Добавить отправку НП'
+};
+
 export function setTaskMode(mode) {
   state.currentTaskMode = mode;
   const isPickup = mode === 'pickup';
+  const isNp = mode === 'np';
+  const isWarehouseMode = isPickup || isNp;
 
-  const delBtn = document.getElementById('mode-delivery-btn');
-  const pickBtn = document.getElementById('mode-pickup-btn');
-  if (delBtn && pickBtn) {
-    delBtn.className = isPickup ? 'btn btn-outline' : 'btn btn-primary';
-    pickBtn.className = isPickup ? 'btn btn-primary' : 'btn btn-outline';
-  }
+  const modeButtons = { delivery: 'mode-delivery-btn', pickup: 'mode-pickup-btn', np: 'mode-np-btn' };
+  Object.entries(modeButtons).forEach(([key, id]) => {
+    const btn = document.getElementById(id);
+    if (btn) btn.className = key === mode ? 'btn btn-primary' : 'btn btn-outline';
+  });
 
   const addrGroup = document.getElementById('client-address-group');
   const phoneGroup = document.getElementById('client-phone-group');
+  const npBranchGroup = document.getElementById('np-branch-group');
   const noteLabel = document.getElementById('ord-note-label');
   const noteInput = document.getElementById('ord-note');
   const whLabel = document.getElementById('ord-wh-label');
   const submitBtn = document.getElementById('add-order-submit-btn');
-  const npGroup = document.getElementById('np-send-group');
 
-  if (addrGroup) addrGroup.style.display = isPickup ? 'none' : 'block';
-  if (phoneGroup) phoneGroup.style.display = isPickup ? 'none' : 'block';
-  if (npGroup) npGroup.style.display = isPickup ? 'block' : 'none';
-  if (!isPickup) resetNpFields();
+  if (addrGroup) addrGroup.style.display = isWarehouseMode ? 'none' : 'block';
+  if (phoneGroup) phoneGroup.style.display = isWarehouseMode ? 'none' : 'block';
+  if (npBranchGroup) npBranchGroup.style.display = isNp ? 'block' : 'none';
+  if (!isNp) selectedNpBranchId = null;
+  renderNpBranchChips();
 
   if (isPickup) {
     if (noteLabel) noteLabel.textContent = 'Что забираем / комментарий (на завтра)';
     if (noteInput) noteInput.placeholder = 'Например: 2 инсталляции Geberit + сифоны, забрать в машину на завтра';
     if (whLabel) whLabel.textContent = 'С какого склада забрать товар на завтра?';
-    if (submitBtn) submitBtn.textContent = 'Добавить забор со склада (на завтра)';
+  } else if (isNp) {
+    if (noteLabel) noteLabel.textContent = 'Что отправляем / комментарий';
+    if (noteInput) noteInput.placeholder = 'Например: 2 коробки, документы, ФИО получателя';
+    if (whLabel) whLabel.textContent = 'С каких складов забрать товар для отправки?';
   } else {
     if (noteLabel) noteLabel.textContent = 'Комментарий / № заказа / сумма';
     if (noteInput) noteInput.placeholder = 'Заказ №4521, сумма 4200 грн, этаж, код';
     if (whLabel) whLabel.textContent = 'С каких складов нужно собрать товар?';
-    if (submitBtn) submitBtn.textContent = 'Добавить заказ в базу';
   }
+  if (submitBtn) submitBtn.textContent = SUBMIT_LABELS[mode] || SUBMIT_LABELS.delivery;
 
   haptic('select');
 }
 
-/** Показывает выбор размера посылки, только если стоит галочка «Для отправки Новой почтой». */
-export function toggleNpSizeGroup() {
-  const on = document.getElementById('ord-np-send')?.checked === true;
-  const sizeGroup = document.getElementById('np-size-group');
-  if (sizeGroup) sizeGroup.style.display = on ? 'block' : 'none';
+/** Список отделений Новой почты (склады с галочкой «Отделение Новой почты»). */
+export function renderNpBranchChips() {
+  const box = document.getElementById('np-branch-chips');
+  const hint = document.getElementById('np-branch-hint');
+  if (!box) return;
+
+  const branches = state.warehouses.filter(w => w.is_np === true);
+  if (branches.length === 0) {
+    box.innerHTML = '<div style="font-size:12px; color:#6b7280;">Отделений НП пока нет. Добавь их во вкладке «🏭 Склады» с галочкой «Отделение Новой почты».</div>';
+    if (hint) hint.textContent = '';
+    return;
+  }
+
+  box.innerHTML = branches.map(w => {
+    const id = Number(w.id);
+    const on = selectedNpBranchId === id;
+    const cargo = w.is_np_cargo === true;
+    return `<button type="button" class="wh-chip ${on ? 'selected' : ''}" onclick="window.pickNpBranch(${id})">${on ? '✅' : '📮'} ${esc(w.name)}${cargo ? ' 🛋️' : ''}</button>`;
+  }).join('');
+
+  if (hint) {
+    hint.textContent = selectedNpBranchId
+      ? 'Размер посылки определяется отделением: 🛋️ — крупногабарит, без значка — мелкий.'
+      : 'Выбери одно отделение. 🛋️ — крупногабаритное, без значка — мелкое.';
+  }
 }
 
-function resetNpFields() {
-  const cb = document.getElementById('ord-np-send');
-  if (cb) cb.checked = false;
-  const sz = document.getElementById('ord-np-size');
-  if (sz) sz.value = 'small';
-  toggleNpSizeGroup();
+export function pickNpBranch(whId) {
+  const id = Number(whId);
+  selectedNpBranchId = selectedNpBranchId === id ? null : id;
+  renderNpBranchChips();
+  haptic('select');
 }
 
 export function renderManagerSelect() {
@@ -108,7 +141,9 @@ export function renderOrderWarehouseChips() {
   if (!container) return;
   const filterVal = (document.getElementById('ord-wh-filter')?.value || '').trim().toLowerCase();
 
-  const filtered = state.warehouses.filter(w =>
+  // Отделения Новой почты не являются складами, с которых забирают товар
+  const candidates = state.warehouses.filter(w => w.is_np !== true);
+  const filtered = candidates.filter(w =>
     !filterVal ||
     (w.name && w.name.toLowerCase().includes(filterVal)) ||
     (w.note && w.note.toLowerCase().includes(filterVal))
@@ -147,7 +182,10 @@ export async function loadOrders() {
 }
 
 export async function addOrder() {
-  const isPickup = state.currentTaskMode === 'pickup';
+  const mode = state.currentTaskMode || 'delivery';
+  const isPickup = mode === 'pickup';
+  const isNp = mode === 'np';
+  const isWarehouseMode = isPickup || isNp;
   const note = document.getElementById('ord-note').value.trim();
   const whIds = Array.from(state.selectedWhForOrder).filter(id =>
     state.warehouses.some(w => Number(w.id) === Number(id))
@@ -160,10 +198,13 @@ export async function addOrder() {
   let lat = null;
   let lng = null;
   let phone = '';
+  let npBranch = null;
 
-  if (isPickup) {
+  if (isWarehouseMode) {
     if (whIds.length === 0) {
-      alert('Выбери хотя бы один склад, с которого нужно забрать товар на завтра.');
+      alert(isNp
+        ? 'Выбери склады, с которых нужно забрать товар для отправки.'
+        : 'Выбери хотя бы один склад, с которого нужно забрать товар на завтра.');
       return;
     }
     const whNames = whIds.map(id => state.warehouses.find(w => Number(w.id) === Number(id)).name);
@@ -171,6 +212,14 @@ export async function addOrder() {
     const firstWh = state.warehouses.find(w => Number(w.id) === Number(whIds[0]));
     lat = firstWh.lat;
     lng = firstWh.lng;
+
+    if (isNp) {
+      npBranch = state.warehouses.find(w => Number(w.id) === Number(selectedNpBranchId) && w.is_np === true) || null;
+      if (!npBranch) {
+        alert('Выбери отделение Новой почты, куда отправляем.');
+        return;
+      }
+    }
   } else {
     address = document.getElementById('ord-address').value.trim();
     phone = document.getElementById('ord-phone').value.trim();
@@ -187,8 +236,12 @@ export async function addOrder() {
     }
   }
 
-  const npSend = isPickup && document.getElementById('ord-np-send')?.checked === true;
-  const npSize = document.getElementById('ord-np-size')?.value === 'large' ? 'large' : 'small';
+  const npSend = isNp;
+  const npBranchId = npBranch ? Number(npBranch.id) : null;
+  const npSize = npBranch && npBranch.is_np_cargo === true ? 'large' : 'small';
+  let defaultNote = null;
+  if (isPickup) defaultNote = 'Забрать на завтра';
+  if (isNp) defaultNote = `Отправка НП: ${npBranch.name}`;
 
   const urgentEl = document.getElementById('ord-urgent');
   const isUrgent = urgentEl?.checked === true;
@@ -204,14 +257,15 @@ export async function addOrder() {
       body: JSON.stringify([{
         address,
         client_phone: normalizeUaPhone(phone) || null,
-        note: note || (isPickup ? 'Забрать на завтра' : null),
+        note: note || defaultNote,
         lat,
         lng,
         warehouse_ids: whIds,
         status: 'new',
         manager_id: selectedManagerId ? Number(selectedManagerId) : null,
         np_send: npSend,
-        np_size: npSize
+        np_size: npSize,
+        np_branch_id: npBranchId
       }])
     });
 
@@ -230,14 +284,15 @@ export async function addOrder() {
     document.getElementById('ord-coords-status').textContent = 'Введи минимум 3 буквы улицы (например: Старо..., Воло..., Героїв...)';
     state.selectedWhForOrder.clear();
     renderOrderWarehouseChips();
-    resetNpFields();
+    selectedNpBranchId = null;
+    renderNpBranchChips();
 
     haptic('success');
   } catch (err) {
     alert('Ошибка добавления задачи: ' + err.message);
   } finally {
     btn.disabled = false;
-    btn.textContent = isPickup ? 'Добавить забор со склада (на завтра)' : 'Добавить заказ в базу';
+    btn.textContent = SUBMIT_LABELS[mode] || SUBMIT_LABELS.delivery;
   }
 }
 
@@ -256,13 +311,16 @@ export function renderOrdersList() {
 
   if (!listEl) return;
   if (state.orders.length === 0) {
-    listEl.innerHTML = '<div class="empty-state">Задач на сегодня пока нет.<br>Добавь доставку клиенту или забор со склада.</div>';
+    listEl.innerHTML = '<div class="empty-state">Задач на сегодня пока нет.<br>Добавь доставку клиенту, забор со склада или отправку НП.</div>';
     return;
   }
 
   listEl.innerHTML = state.orders.map((o, idx) => {
     const isPickup = isPickupOnlyTask(o);
     const isNpSend = isPickup && o.np_send === true;
+    const branch = (isNpSend && o.np_branch_id)
+      ? state.warehouses.find(w => Number(w.id) === Number(o.np_branch_id))
+      : null;
     const whNames = (o.warehouse_ids || [])
       .map(id => state.warehouses.find(w => Number(w.id) === Number(id))?.name)
       .filter(Boolean);
@@ -270,24 +328,28 @@ export function renderOrdersList() {
     const phone = normalizeUaPhone(o.client_phone);
     const mgrName = getManagerDisplayName(o.manager_id);
 
-    const npBadge = isNpSend
-      ? `<span style="background:#fee2e2; color:#b91c1c; font-size:11px; font-weight:700; padding:2px 7px; border-radius:6px;">📮 НП · ${o.np_size === 'large' ? '🛋️ крупногабарит' : '📦 мелкий'}</span>`
+    let kindBadge;
+    if (isNpSend) kindBadge = '<span style="background:#fee2e2; color:#b91c1c; font-size:11px; font-weight:700; padding:2px 7px; border-radius:6px;">📮 Отправка НП</span>';
+    else if (isPickup) kindBadge = '<span style="background:#fef3c7; color:#b45309; font-size:11px; font-weight:700; padding:2px 7px; border-radius:6px;">📦 Забор на завтра</span>';
+    else kindBadge = '<span style="background:#ecfdf5; color:#047857; font-size:11px; font-weight:700; padding:2px 7px; border-radius:6px;">🏠 Доставка</span>';
+
+    const npSizeBadge = isNpSend
+      ? `<span style="background:#fff7ed; color:#9a3412; font-size:11px; font-weight:600; padding:2px 7px; border-radius:6px;">${o.np_size === 'large' ? '🛋️ крупногабарит' : '📦 мелкий'}</span>`
       : '';
 
     const badges = [
-      isPickup
-        ? '<span style="background:#fef3c7; color:#b45309; font-size:11px; font-weight:700; padding:2px 7px; border-radius:6px;">📦 Забор на завтра</span>'
-        : '<span style="background:#ecfdf5; color:#047857; font-size:11px; font-weight:700; padding:2px 7px; border-radius:6px;">🏠 Доставка</span>',
-      npBadge,
+      kindBadge,
+      npSizeBadge,
       mgrName
         ? `<span style="background:#eff6ff; color:#1d4ed8; font-size:11px; font-weight:600; padding:2px 7px; border-radius:6px;">💼 ${esc(mgrName)}</span>`
         : ''
     ].join(' ');
 
     // Для забора главное — склад и что забираем. Для доставки — адрес клиента.
-    const title = isPickup
-      ? `🏭 ${whNames.join(', ') || 'Склад'}${isNpSend ? ' → 📮 Новая почта' : ''}`
-      : (o.address || '');
+    let title;
+    if (isNpSend) title = `🏭 ${whNames.join(', ') || 'Склад'} → 📮 ${branch ? branch.name : 'Новая почта'}`;
+    else if (isPickup) title = `🏭 ${whNames.join(', ') || 'Склад'}`;
+    else title = o.address || '';
 
     const note = o.note
       ? `<div style="font-size:13px; margin-top:6px; line-height:1.35;">📝 ${esc(o.note)}</div>`
@@ -575,7 +637,7 @@ window.closeEditOrder = closeEditOrder;
 window.findEditOrderAddress = findEditOrderAddress;
 window.saveEditOrder = saveEditOrder;
 window.toggleEditOrderWh = toggleEditOrderWh;
-window.toggleNpSizeGroup = toggleNpSizeGroup;
+window.pickNpBranch = pickNpBranch;
 
 // ---------- Реквизиты ФОП ----------
 
