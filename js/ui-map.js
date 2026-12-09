@@ -339,6 +339,7 @@ export async function drawRouteOnMapAndList(startPos, steps, fitMap = true) {
       clearHighlightOverlays();
       state.openDriverId = null;
       const phone = normalizeUaPhone(st.phone);
+      const nameBlock = st.clientName ? `<div style="margin-top:3px; color:#111827 !important; font-weight:600; font-size:12px;">👤 ${esc(st.clientName)}</div>` : '';
       const mgrBlock = st.managerName ? `<div style="margin-top:3px; color:#2563eb !important; font-weight:600; font-size:12px;">💼 Менеджер: ${esc(st.managerName)}</div>` : '';
       const extraNote = st.note ? `<div style="margin-top:4px; color:#b45309 !important; font-weight:600;">🔑 ${esc(st.note)}</div>` : '';
       const phoneBlock = phone
@@ -347,6 +348,7 @@ export async function drawRouteOnMapAndList(startPos, steps, fitMap = true) {
       state.sharedInfoWindow.setContent(`
         <div style="color:#111827 !important; font-size:13px; max-width:240px; line-height:1.35;">
           <div style="font-weight:700; color:#111827 !important;">${idx + 1}. ${esc(st.title)}</div>
+          ${nameBlock}
           ${mgrBlock}
           <div style="color:#374151 !important; margin-top:3px;">${esc(st.subtitle)}</div>
           ${extraNote}

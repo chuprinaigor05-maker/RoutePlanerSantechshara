@@ -6,7 +6,7 @@
   <title>Доставки</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <script>window.initGoogleMap = window.initGoogleMap || function() {};</script>
-  <link rel="stylesheet" href="./css/style.css?v=354">
+  <link rel="stylesheet" href="./css/style.css?v=355">
 </head>
 <body>
 
@@ -241,6 +241,8 @@
         <label>Телефон клиента</label>
         <input type="tel" id="ord-phone" placeholder="067 123 45 67" oninput="window.onOrderPhoneInput(this.value)">
         <div id="ord-phone-history"></div>
+        <label for="ord-client-name" style="margin-top:12px;">Имя клиента</label>
+        <input type="text" id="ord-client-name" autocomplete="off" maxlength="80" placeholder="Например: Олег">
       </div>
 
       <div class="input-group" id="client-address-group">
@@ -357,6 +359,8 @@
       <div class="input-group">
         <label>Телефон клиента</label>
         <input type="tel" id="edit-ord-phone" placeholder="+380…">
+        <label for="edit-ord-client-name" style="margin-top:12px;">Имя клиента</label>
+        <input type="text" id="edit-ord-client-name" autocomplete="off" maxlength="80" placeholder="Например: Олег">
       </div>
 
       <div class="input-group">
@@ -425,20 +429,20 @@
   <script type="importmap">
   {
     "imports": {
-      "./js/app.js": "./js/app.js?v=354",
-      "./js/auth.js": "./js/auth.js?v=354",
-      "./js/config.js": "./js/config.js?v=354",
-      "./js/geo.js": "./js/geo.js?v=354",
-      "./js/gps.js": "./js/gps.js?v=354",
-      "./js/notify.js": "./js/notify.js?v=354",
-      "./js/route.js": "./js/route.js?v=354",
-      "./js/state.js": "./js/state.js?v=354",
-      "./js/ui-admin.js": "./js/ui-admin.js?v=354",
-      "./js/ui-history.js": "./js/ui-history.js?v=354",
-      "./js/ui-map.js": "./js/ui-map.js?v=354",
-      "./js/ui-orders.js": "./js/ui-orders.js?v=354",
-      "./js/ui-warehouses.js": "./js/ui-warehouses.js?v=354",
-      "./js/utils.js": "./js/utils.js?v=354"
+      "./js/app.js": "./js/app.js?v=355",
+      "./js/auth.js": "./js/auth.js?v=355",
+      "./js/config.js": "./js/config.js?v=355",
+      "./js/geo.js": "./js/geo.js?v=355",
+      "./js/gps.js": "./js/gps.js?v=355",
+      "./js/notify.js": "./js/notify.js?v=355",
+      "./js/route.js": "./js/route.js?v=355",
+      "./js/state.js": "./js/state.js?v=355",
+      "./js/ui-admin.js": "./js/ui-admin.js?v=355",
+      "./js/ui-history.js": "./js/ui-history.js?v=355",
+      "./js/ui-map.js": "./js/ui-map.js?v=355",
+      "./js/ui-orders.js": "./js/ui-orders.js?v=355",
+      "./js/ui-warehouses.js": "./js/ui-warehouses.js?v=355",
+      "./js/utils.js": "./js/utils.js?v=355"
     }
   }
   </script>

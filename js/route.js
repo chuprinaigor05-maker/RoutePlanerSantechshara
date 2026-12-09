@@ -688,6 +688,7 @@ export async function buildOptimalRoute({ auto = false } = {}) {
         subtitle: ord.note || 'Отдать заказ клиенту',
         note: '',
         phone: ord.client_phone || '',
+        clientName: ord.client_name || '',
         managerName: getManagerDisplayName(ord.manager_id),
         lat: ord.lat,
         lng: ord.lng,
@@ -1315,7 +1316,11 @@ function stepDisplayTitle(st) {
 }
 
 function stepInfoHtml(st) {
+  // Имя берём из задачи: его могли дописать после построения маршрута.
+  const order = st.type === 'client' ? state.orders.find(o => Number(o.id) === Number(st.orderId)) : null;
+  const clientName = order?.client_name || st.clientName || '';
   return `
+    ${clientName ? `<div class="step-mgr">👤 ${esc(clientName)}</div>` : ''}
     ${st.managerName ? `<div class="step-mgr">💼 ${esc(st.managerName)}</div>` : ''}
     ${st.subtitle ? `<div class="step-sub">${esc(st.subtitle)}</div>` : ''}
     ${st.note ? `<div class="code-note">🔑 ${esc(st.note)}</div>` : ''}

@@ -1,7 +1,7 @@
 // Вкладка «История»: клиенты (по телефону) и склады (время на складе).
 // Архив грузится только когда открыта вкладка или карточка — каждые 20 секунд его не тянем.
 import {
-  state, sbRest, haptic, canManageRoute, getManagerDisplayName, showToast
+  state, sbRest, haptic, canManageRoute, canManageWarehouses, getManagerDisplayName, showToast
 } from './state.js';
 import { esc, normalizeUaPhone, isValidLatLng } from './utils.js';
 
@@ -116,11 +116,12 @@ async function clientsListHtml() {
   let filter = '';
   if (q) {
     const digits = q.replace(/\D/g, '');
-    if (/[a-zа-яіїєґ]/i.test(q)) filter = `&address=ilike.*${enc(q)}*`;
+    // Буквы — ищем и по адресу, и по имени клиента
+    if (/[a-zа-яіїєґ]/i.test(q)) filter = `&or=(address.ilike.*${enc(q)}*,client_name.ilike.*${enc(q)}*)`;
     else if (digits.length >= 3) filter = `&client_phone=like.*${enc(digits)}*`;
   }
   const rows = await sbRest(
-    'orders?select=id,address,client_phone,note,status,created_at' +
+    'orders?select=id,address,client_phone,client_name,note,status,created_at' +
     `&client_phone=not.is.null${filter}&order=created_at.desc&limit=${CLIENTS_LIMIT}`
   ) || [];
 
@@ -128,15 +129,16 @@ async function clientsListHtml() {
   rows.forEach(o => {
     const phone = normalizeUaPhone(o.client_phone) || o.client_phone;
     if (!phone) return;
-    if (!byPhone.has(phone)) byPhone.set(phone, { phone, count: 0, last: o.created_at, addresses: new Set() });
+    if (!byPhone.has(phone)) byPhone.set(phone, { phone, name: '', count: 0, last: o.created_at, addresses: new Set() });
     const c = byPhone.get(phone);
     c.count++;
+    if (!c.name && o.client_name) c.name = o.client_name; // самое свежее имя (строки идут от новых к старым)
     if (o.address) c.addresses.add(o.address);
   });
 
   if (!byPhone.size) {
     return q
-      ? emptyState('🔍', 'Никого не нашли. Телефон можно вводить частично: 067 123')
+      ? emptyState('🔍', 'Никого не нашли. Ищи по имени, адресу или части номера: 067 123')
       : emptyState('👤', 'Клиентов пока нет — история копится с каждой доставкой');
   }
 
@@ -148,7 +150,8 @@ async function clientsListHtml() {
         <div class="task-top">
           <div class="task-icon">👤</div>
           <div class="task-main">
-            <div class="task-title">${esc(c.phone)}</div>
+            <div class="task-title">${esc(c.name || c.phone)}</div>
+            ${c.name ? `<div class="task-meta">📱 ${esc(c.phone)}</div>` : ''}
             <div class="task-meta">${esc(addrs[0] || '')}${addrs.length > 1 ? ` · ещё ${addrs.length - 1}` : ''}</div>
             <div class="tags">
               <span class="tag tag-blue">📦 ${c.count} ${plural(c.count, 'заказ', 'заказа', 'заказов')}</span>
@@ -170,7 +173,10 @@ export async function openClientCard(phone) {
       sbRest(`orders?select=*&client_phone=eq.${enc(p)}&order=created_at.desc&limit=100`),
       sbRest(`point_visits?select=onsite_min,total_min,done_at&client_phone=eq.${enc(p)}&order=done_at.desc&limit=50`)
     ]);
-    setSheetBody(clientCardHtml(p, orders || [], visits || []));
+    const list = orders || [];
+    const name = list.find(o => o.client_name)?.client_name;
+    if (name) setSheetTitle(`👤 ${name}`);
+    setSheetBody(clientCardHtml(p, list, visits || []));
   } catch (err) {
     setSheetBody(emptyState('⚠️', 'Не удалось загрузить: ' + err.message));
   }
@@ -196,6 +202,11 @@ function clientCardHtml(phone, orders, visits) {
     addrMap.get(o.address).count++;
   });
   const notes = [...new Set(orders.map(o => (o.note || '').trim()).filter(Boolean))].slice(0, 6);
+  const names = [...new Set(orders.map(o => (o.client_name || '').trim()).filter(Boolean))];
+  const isAdmin = canManageWarehouses();
+
+  const who = `
+    <div class="hint-text" style="margin:-4px 2px 10px;">📱 ${esc(phone)}${names.length > 1 ? ` · также записан как ${esc(names.slice(1).join(', '))}` : ''}</div>`;
 
   const actions = `
     <div class="act-row" style="margin-bottom:12px;">
@@ -236,17 +247,102 @@ function clientCardHtml(phone, orders, visits) {
     ${orders.map(o => {
       const whs = warehouseNames(o.warehouse_ids);
       const mgr = getManagerDisplayName(o.manager_id);
+      // Удалять из истории можно только архивные задачи: активные живут в списке задач и маршруте.
+      const canDel = isAdmin && o.archived_at;
       return `
       <div class="hist-row">
         <div class="hist-row-main">
           <div><b>${esc(fmtDate(o.created_at))}</b> · ${esc(o.address || '')}</div>
           <div class="small muted">${[whs.length ? '🏭 ' + whs.join(', ') : '', mgr ? '💼 ' + mgr : ''].filter(Boolean).map(esc).join(' · ')}</div>
         </div>
-        <span class="tag ${o.status === 'delivered' ? 'tag-green' : ''}">${o.status === 'delivered' ? '✓' : '—'}</span>
+        <span class="tag ${o.status === 'delivered' ? 'tag-green' : ''}">${o.status === 'delivered' ? '✓' : (o.archived_at ? '—' : 'в работе')}</span>
+        ${canDel ? `<button type="button" class="act-btn danger sm" data-act="histDelOrder" data-id="${esc(o.id)}" data-phone="${esc(phone)}" aria-label="Удалить заказ из истории">🗑️</button>` : ''}
       </div>`;
     }).join('')}` : emptyState('📦', 'Заказов с этим номером нет');
 
-  return actions + stats + addrs + notesHtml + list;
+  const active = orders.filter(o => !o.archived_at).length;
+  const danger = isAdmin && orders.length ? `
+    <div class="hist-danger">
+      <button type="button" class="btn btn-outline danger-outline" data-act="histDelClient" data-phone="${esc(phone)}">🗑️ Удалить клиента из истории</button>
+      ${active ? `<div class="small muted" style="margin-top:6px;">Задачи в работе (${active}) не удалятся — их убирают в списке задач.</div>` : ''}
+    </div>` : '';
+
+  return who + actions + stats + addrs + notesHtml + list + danger;
+}
+
+// ── Удаление из истории (только админ) ───────────────────────────────────────
+
+/** Удаляет один архивный заказ и его визиты. */
+export async function deleteHistoryOrder(id, phone) {
+  if (!canManageWarehouses()) return;
+  const orderId = Number(id);
+  if (!Number.isSafeInteger(orderId)) return;
+  if (!confirm('Удалить этот заказ из истории? Отменить будет нельзя.')) return;
+  try {
+    await sbRest(`point_visits?order_ids=cs.{${orderId}}`, { method: 'DELETE' });
+    await sbRest(`orders?id=eq.${orderId}&archived_at=not.is.null`, { method: 'DELETE' });
+    haptic('success');
+    showToast('Заказ удалён из истории');
+    await openClientCard(phone);
+    loadHistory();
+  } catch (err) {
+    alert('Не удалось удалить: ' + err.message);
+  }
+}
+
+/** Удаляет всю историю клиента: архивные заказы и визиты. Активные задачи не трогаем. */
+export async function deleteHistoryClient(phone) {
+  if (!canManageWarehouses()) return;
+  const p = normalizeUaPhone(phone) || phone;
+  if (!p) return;
+  if (!confirm(`Удалить из истории все прошлые заказы и визиты клиента ${p}? Отменить будет нельзя.`)) return;
+  try {
+    await sbRest(`point_visits?client_phone=eq.${enc(p)}`, { method: 'DELETE' });
+    await sbRest(`orders?client_phone=eq.${enc(p)}&archived_at=not.is.null`, { method: 'DELETE' });
+    haptic('success');
+    showToast('Клиент удалён из истории');
+    closeHistoryCard();
+    loadHistory();
+  } catch (err) {
+    alert('Не удалось удалить: ' + err.message);
+  }
+}
+
+/** Удаляет один визит со склада. */
+export async function deleteHistoryVisit(id, whId, whName) {
+  if (!canManageWarehouses()) return;
+  const visitId = Number(id);
+  if (!Number.isSafeInteger(visitId)) return;
+  if (!confirm('Удалить этот визит из истории склада? Время на складе пересчитается без него.')) return;
+  try {
+    await sbRest(`point_visits?id=eq.${visitId}`, { method: 'DELETE' });
+    whVisitsCache.at = 0;
+    haptic('success');
+    showToast('Визит удалён');
+    await openWarehouseCard(whId, whName);
+    loadHistory();
+  } catch (err) {
+    alert('Не удалось удалить: ' + err.message);
+  }
+}
+
+/** Удаляет всю историю склада (например, удалённого или созданного по ошибке). */
+export async function clearWarehouseHistory(whId, whName) {
+  if (!canManageWarehouses()) return;
+  const id = whId !== '' && whId != null ? Number(whId) : null;
+  const filter = id != null ? `warehouse_id=eq.${id}` : `warehouse_name=eq.${enc(whName || '')}`;
+  if (id == null && !whName) return;
+  if (!confirm(`Удалить всю историю визитов «${whName || 'склада'}»? Сам склад останется. Отменить будет нельзя.`)) return;
+  try {
+    await sbRest(`point_visits?${filter}&kind=in.(warehouse,np)`, { method: 'DELETE' });
+    whVisitsCache.at = 0;
+    haptic('success');
+    showToast('История склада очищена');
+    closeHistoryCard();
+    loadHistory();
+  } catch (err) {
+    alert('Не удалось удалить: ' + err.message);
+  }
 }
 
 // ── Склады ───────────────────────────────────────────────────────────────────
@@ -316,13 +412,13 @@ export async function openWarehouseCard(id, name) {
   try {
     const filter = whId != null ? `warehouse_id=eq.${whId}` : `warehouse_name=eq.${enc(name || '')}`;
     const visits = await sbRest(`point_visits?select=*&${filter}&order=done_at.desc&limit=200`) || [];
-    setSheetBody(warehouseCardHtml(visits));
+    setSheetBody(warehouseCardHtml(visits, whId, whId != null ? title : (name || '')));
   } catch (err) {
     setSheetBody(emptyState('⚠️', 'Не удалось загрузить: ' + err.message));
   }
 }
 
-function warehouseCardHtml(visits) {
+function warehouseCardHtml(visits, whId, whName) {
   if (!visits.length) {
     return emptyState('🕓', 'Визитов ещё не было. Время на складе начнёт копиться после первых отметок «Готово».');
   }
@@ -342,6 +438,8 @@ function warehouseCardHtml(visits) {
   const bucketRows = Object.entries(buckets).filter(([, arr]) => arr.length >= 3);
 
   const showDriver = canManageRoute();
+  const isAdmin = canManageWarehouses();
+  const whAttrs = `data-wh-id="${esc(whId ?? '')}" data-wh-name="${esc(whName || '')}"`;
 
   const stats = `
     <div class="hist-stats">
@@ -374,10 +472,16 @@ function warehouseCardHtml(visits) {
           <div><b>${esc(fmtDate(v.done_at, true))}</b></div>
           <div class="small muted">${esc([time, driver ? '🚚 ' + driver : ''].filter(Boolean).join(' · '))}</div>
         </div>
+        ${isAdmin ? `<button type="button" class="act-btn danger sm" data-act="histDelVisit" data-id="${esc(v.id)}" ${whAttrs} aria-label="Удалить визит">🗑️</button>` : ''}
       </div>`;
     }).join('')}`;
 
-  return stats + timeOfDay + list;
+  const danger = isAdmin ? `
+    <div class="hist-danger">
+      <button type="button" class="btn btn-outline danger-outline" data-act="histClearWh" ${whAttrs}>🗑️ Очистить историю склада</button>
+    </div>` : '';
+
+  return stats + timeOfDay + list + danger;
 }
 
 // ── Шторка карточки ──────────────────────────────────────────────────────────
@@ -389,6 +493,11 @@ function openSheet(title, bodyHtml) {
   setSheetBody(bodyHtml);
   if (sheet) sheet.style.display = 'flex';
   haptic('select');
+}
+
+function setSheetTitle(title) {
+  const titleEl = document.getElementById('history-sheet-title');
+  if (titleEl) titleEl.textContent = title;
 }
 
 function setSheetBody(html) {
@@ -428,7 +537,7 @@ async function lookupPhone(phone) {
   const seq = ++phoneSeq;
   let rows = [];
   try {
-    rows = await sbRest(`orders?select=address,lat,lng,note,created_at&client_phone=eq.${enc(phone)}&order=created_at.desc&limit=20`) || [];
+    rows = await sbRest(`orders?select=address,lat,lng,note,client_name,created_at&client_phone=eq.${enc(phone)}&order=created_at.desc&limit=20`) || [];
   } catch (e) {
     console.warn('Подсказка по телефону:', e);
     return;
@@ -449,10 +558,15 @@ async function lookupPhone(phone) {
     return isValidLatLng(Number(o.lat), Number(o.lng));
   }).slice(0, 3);
   const notes = [...new Set(rows.map(o => (o.note || '').trim()).filter(Boolean))].slice(0, 2);
+  const knownName = rows.find(o => o.client_name)?.client_name || '';
+
+  // Имя подставляем сразу, если менеджер его ещё не ввёл.
+  const nameEl = document.getElementById('ord-client-name');
+  if (knownName && nameEl && !nameEl.value.trim()) nameEl.value = knownName;
 
   box.innerHTML = `
     <div class="phone-hint">
-      <div class="phone-hint-title">🔁 Клиент уже заказывал · ${rows.length} ${plural(rows.length, 'раз', 'раза', 'раз')}, последний ${esc(fmtDate(rows[0].created_at))}</div>
+      <div class="phone-hint-title">🔁 ${knownName ? esc(knownName) + ' уже заказывал(а)' : 'Клиент уже заказывал'} · ${rows.length} ${plural(rows.length, 'раз', 'раза', 'раз')}, последний ${esc(fmtDate(rows[0].created_at))}</div>
       ${phoneSuggestions.map((o, i) => `
         <div class="phone-hint-row">
           <span class="phone-hint-addr">${esc(o.address)}</span>

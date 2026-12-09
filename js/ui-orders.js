@@ -48,6 +48,9 @@ export function setTaskMode(mode) {
 
 const submitLabel = (isPickup) => (isPickup ? 'Добавить забор' : 'Добавить доставку');
 
+/** Имя клиента: без лишних пробелов, не длиннее 80 символов. */
+const cleanClientName = (v) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+
 /** Показывает выбор размера посылки, только если стоит галочка «Для отправки Новой почтой». */
 export function toggleNpSizeGroup() {
   const on = document.getElementById('ord-np-send')?.checked === true;
@@ -159,6 +162,7 @@ export async function addOrder() {
   let lat = null;
   let lng = null;
   let phone = '';
+  let clientName = '';
 
   if (isPickup) {
     if (whIds.length === 0) {
@@ -173,6 +177,7 @@ export async function addOrder() {
   } else {
     address = document.getElementById('ord-address').value.trim();
     phone = document.getElementById('ord-phone').value.trim();
+    clientName = cleanClientName(document.getElementById('ord-client-name')?.value);
     lat = toNumber(document.getElementById('ord-lat').value);
     lng = toNumber(document.getElementById('ord-lng').value);
 
@@ -203,6 +208,7 @@ export async function addOrder() {
       body: JSON.stringify([{
         address,
         client_phone: normalizeUaPhone(phone) || null,
+        client_name: clientName || null,
         note: note || (isPickup ? 'Забрать на завтра' : null),
         lat,
         lng,
@@ -226,6 +232,8 @@ export async function addOrder() {
 
     document.getElementById('ord-address').value = '';
     document.getElementById('ord-phone').value = '';
+    const nameEl = document.getElementById('ord-client-name');
+    if (nameEl) nameEl.value = '';
     clearOrderPhoneHistory();
     document.getElementById('ord-note').value = '';
     document.getElementById('ord-lat').value = '';
@@ -302,6 +310,7 @@ function taskCardHtml(o) {
         <div class="task-icon ${iconClass}">${icon}</div>
         <div class="task-main">
           <div class="task-title">${esc(title)}</div>
+          ${(!isPickup && (o.client_name || phone)) ? `<div class="task-meta">👤 ${esc([o.client_name, phone].filter(Boolean).join(' · '))}</div>` : ''}
           ${tags ? `<div class="tags">${tags}</div>` : ''}
           ${o.note ? `<div class="task-note">${esc(o.note)}</div>` : ''}
           ${(!isPickup && whNames.length) ? `<div class="task-meta">🏭 ${esc(whNames.join(', '))}</div>` : ''}
@@ -406,6 +415,8 @@ export function openEditOrder(orderId) {
     ? `${order.lat}, ${order.lng}`
     : '';
   document.getElementById('edit-ord-phone').value = order.client_phone || '';
+  const editNameEl = document.getElementById('edit-ord-client-name');
+  if (editNameEl) editNameEl.value = order.client_name || '';
   document.getElementById('edit-ord-note').value = order.note || '';
   setEditStatus('');
 
@@ -531,6 +542,7 @@ export async function saveEditOrder() {
     patch.lat = parts[0];
     patch.lng = parts[1];
     patch.client_phone = phone;
+    patch.client_name = cleanClientName(document.getElementById('edit-ord-client-name')?.value) || null;
   }
 
   try {

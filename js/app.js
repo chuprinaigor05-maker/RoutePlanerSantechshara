@@ -33,7 +33,8 @@ import {
   loadRequisites, addRequisite, deleteRequisite
 } from './ui-admin.js';
 import {
-  loadHistory, openClientCard, openWarehouseCard, applyHistoryAddress
+  loadHistory, openClientCard, openWarehouseCard, applyHistoryAddress,
+  deleteHistoryOrder, deleteHistoryClient, deleteHistoryVisit, clearWarehouseHistory
 } from './ui-history.js';
 import { signInWithTelegram } from './auth.js';
 
@@ -110,7 +111,11 @@ const ACTIONS = {
   orderFromWh: (ds) => createOrderFromEnRouteWarehouse(Number(ds.id)),
   openClient: (ds) => openClientCard(ds.phone),
   openWhHistory: (ds) => openWarehouseCard(ds.id, ds.name),
-  histUseAddr: (ds) => applyHistoryAddress(ds.idx)
+  histUseAddr: (ds) => applyHistoryAddress(ds.idx),
+  histDelOrder: (ds) => deleteHistoryOrder(ds.id, ds.phone),
+  histDelClient: (ds) => deleteHistoryClient(ds.phone),
+  histDelVisit: (ds) => deleteHistoryVisit(ds.id, ds.whId, ds.whName),
+  histClearWh: (ds) => clearWarehouseHistory(ds.whId, ds.whName)
 };
 
 const CHANGE_ACTIONS = {
