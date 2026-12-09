@@ -214,8 +214,11 @@ export async function addOrder() {
     if (inserted && inserted[0]) {
       state.orders.push(inserted[0]);
       renderOrdersList();
-      if (isUrgent) notify('urgent', inserted[0].id, state.currentUser?.telegram_id);
     }
+    // Срочное уведомление отправляем сразу и ждём ответа, чтобы было видно, дошло ли оно.
+    const urgentPromise = (isUrgent && inserted && inserted[0])
+      ? notify('urgent', inserted[0].id, state.currentUser?.telegram_id)
+      : null;
     if (urgentEl) urgentEl.checked = false;
 
     document.getElementById('ord-address').value = '';
@@ -231,12 +234,21 @@ export async function addOrder() {
     haptic('success');
 
     // Маршрут уже идёт — сразу встраиваем новую задачу. Выполненные точки остаются на местах.
+    let msg = 'Задача добавлена';
     if (inserted && inserted[0] && isOwnRoute()) {
       await buildOptimalRoute({ auto: true });
-      showToast('Задача добавлена в маршрут');
-    } else {
-      showToast('Задача добавлена');
+      msg = 'Задача добавлена в маршрут';
     }
+    if (urgentPromise) {
+      const res = await urgentPromise;
+      if (res.ok) {
+        msg += ' · 🔥 водитель уведомлён';
+      } else {
+        msg = '⚠️ Задача добавлена, но уведомление не ушло: ' + res.error;
+        haptic('error');
+      }
+    }
+    showToast(msg, urgentPromise ? 4000 : 2200);
   } catch (err) {
     alert('Ошибка добавления задачи: ' + err.message);
   } finally {
@@ -292,7 +304,10 @@ function taskCardHtml(o) {
         </div>
       </div>
       <div class="task-actions">
-        <button type="button" class="wh-btn ${isDone ? 'wh-btn-edit' : 'wh-btn-map'} done-btn" style="padding:11px;" data-act="toggleOrder" data-id="${id}" data-next="${isDone ? '0' : '1'}">${isDone ? '↩️ Вернуть' : '✅ Готово'}</button>
+        ${canRoute
+          // Отмечать выполнение может только водитель или админ
+          ? `<button type="button" class="wh-btn ${isDone ? 'wh-btn-edit' : 'wh-btn-map'} done-btn" style="padding:11px;" data-act="toggleOrder" data-id="${id}" data-next="${isDone ? '0' : '1'}">${isDone ? '↩️ Вернуть' : '✅ Готово'}</button>`
+          : `<span class="tag ${isDone ? 'tag-green' : ''} done-btn" style="justify-content:center; padding:11px;">${isDone ? '✓ Выполнено' : '⏳ В работе'}</span>`}
         ${actions}
       </div>
     </div>`;
@@ -539,6 +554,10 @@ export async function saveEditOrder() {
 }
 
 export async function toggleOrderDelivered(orderId, markDelivered) {
+  if (!canManageRoute()) {
+    showToast('Отмечать выполнение может только водитель');
+    return;
+  }
   try {
     await sbRest(`orders?id=eq.${Number(orderId)}`, {
       method: 'PATCH',

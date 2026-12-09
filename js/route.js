@@ -926,7 +926,7 @@ async function notifyPointDone(idx) {
 
 export async function toggleStepDone(idx) {
   const st = state.builtRouteSteps[idx];
-  if (!st || !isOwnRoute()) return;
+  if (!st || !isOwnRoute() || !canManageRoute()) return;
 
   const next = !st.done;
   state.routeBusy = true;
