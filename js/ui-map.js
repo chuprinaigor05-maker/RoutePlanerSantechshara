@@ -1,6 +1,6 @@
 import { state, haptic, getEffectiveRadiusKm, isDriverOnline } from './state.js';
 import { esc, toNumber, formatTime, haversineDist, normalizeUaPhone, isValidLatLng } from './utils.js';
-import { renderRouteUI, findEnRouteWarehouses } from './route.js';
+import { renderRouteUI, findEnRouteWarehouses, isOwnRoute, syncRouteToCloud } from './route.js';
 import { setTaskMode, renderOrderWarehouseChips } from './ui-orders.js';
 
 let switchTabCallback = null;
@@ -255,7 +255,9 @@ async function fetchOsrmRoute(points) {
     return {
       path: route.geometry.coordinates.map(c => ({ lat: c[1], lng: c[0] })),
       distKm: route.distance / 1000,
-      durMin: Math.round(route.duration / 60)
+      durMin: Math.round(route.duration / 60),
+      // Время каждого отрезка: нужно серверу для напоминания «набрать клиента за час»
+      legsMin: (route.legs || []).map(l => Math.round((Number(l.duration) || 0) / 60))
     };
   } catch (e) {
     return null;
@@ -266,10 +268,27 @@ async function fetchOsrmRoute(points) {
 
 function straightLineRoute(points) {
   let distKm = 0;
+  const legsMin = [];
   for (let i = 0; i < points.length - 1; i++) {
-    distKm += haversineDist(points[i].lat, points[i].lng, points[i + 1].lat, points[i + 1].lng) * 1.25;
+    const km = haversineDist(points[i].lat, points[i].lng, points[i + 1].lat, points[i + 1].lng) * 1.25;
+    distKm += km;
+    legsMin.push(Math.round(km * 1.8));
   }
-  return { path: points, distKm, durMin: Math.round(distKm * 1.8), approximate: true };
+  return { path: points, distKm, durMin: Math.round(distKm * 1.8), legsMin, approximate: true };
+}
+
+/** Записывает в точки маршрута время отрезка до каждой из них. true — что-то поменялось. */
+function applyLegMinutes(valid, legsMin) {
+  if (!Array.isArray(legsMin) || legsMin.length !== valid.length) return false;
+  let changed = false;
+  valid.forEach((st, i) => {
+    const m = Math.max(0, Number(legsMin[i]) || 0);
+    if (st.legMin !== m) {
+      st.legMin = m;
+      changed = true;
+    }
+  });
+  return changed;
 }
 
 export async function drawRouteOnMapAndList(startPos, steps, fitMap = true) {
@@ -361,6 +380,11 @@ export async function drawRouteOnMapAndList(startPos, steps, fitMap = true) {
     });
     state.gRouteOverlays.push(poly);
     if (fitMap) state.gmap.fitBounds(bounds, 45);
+  }
+
+  // Отрезки сохраняем в свой маршрут — по ним сервер считает, когда водитель будет у клиента.
+  if (applyLegMinutes(valid, route.legsMin) && isOwnRoute()) {
+    syncRouteToCloud().catch(e => console.warn('Не удалось сохранить отрезки маршрута:', e));
   }
 
   const distKm = route.distKm.toFixed(1);

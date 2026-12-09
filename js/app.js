@@ -35,6 +35,7 @@ import {
 import {
   loadHistory, openClientCard, openWarehouseCard, applyHistoryAddress
 } from './ui-history.js';
+import { signInWithTelegram } from './auth.js';
 
 async function refreshAllSyncState() {
   await Promise.all([
@@ -255,6 +256,20 @@ async function initAuthAndData() {
     return;
   }
 
+  // Вход по подписи Telegram. Пока в базе не включены строгие правила, при сбое входа
+  // приложение продолжит работать по-старому; после включения без входа база данных не отдаст.
+  let signInError = null;
+  try {
+    await signInWithTelegram(tg.initData);
+  } catch (e) {
+    signInError = e;
+    console.warn('Вход через Telegram не удался:', e);
+    if (e.status === 403) {
+      showFatal('Доступ отключён администратором.');
+      return;
+    }
+  }
+
   try {
     const allUsers = await sbRest('app_users?select=*&order=created_at.asc');
     state.appUsers = allUsers || [];
@@ -304,7 +319,9 @@ async function initAuthAndData() {
     console.error('Ошибка инициализации Supabase:', err);
     const badge = document.getElementById('db-status-badge');
     if (badge) badge.textContent = 'Ошибка БД';
-    showFatal('Ошибка БД: ' + err.message);
+    showFatal(signInError
+      ? `Не удалось войти (${signInError.message}). Закрой приложение и открой заново через бота.`
+      : 'Ошибка БД: ' + err.message);
   }
 }
 

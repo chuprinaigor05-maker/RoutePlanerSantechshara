@@ -1,5 +1,6 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { CONFIG } from './config.js';
+import { getAccessToken, forceRefresh, hasSession } from './auth.js';
 import { localDateStr, normalizeUaPhone, haversineDist } from './utils.js';
 
 // Совместимость: старые версии модулей импортируют эти имена из state.js.
@@ -41,7 +42,10 @@ export function showToast(text, ms = 2200) {
   toastTimer = setTimeout(() => el.classList.remove('show'), ms);
 }
 
-export const supabase = createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_KEY);
+// Realtime ходит с токеном пользователя: после включения RLS без него события не придут.
+export const supabase = createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_KEY, {
+  accessToken: async () => (await getAccessToken()) || CONFIG.SUPABASE_KEY
+});
 export const PICKUP_MARKER = '__WAREHOUSE_PICKUP__';
 
 /** Сегодняшняя дата по локальному времени (вычисляется при каждом вызове, не один раз при загрузке). */
@@ -151,19 +155,22 @@ export function haptic(kind = 'success') {
 }
 
 // ---------- Сеть ----------
-export async function sbRest(path, options = {}) {
+export async function sbRest(path, options = {}, retried = false) {
   const url = `${CONFIG.SUPABASE_URL}/rest/v1/${path}`;
-  const tgId = state.currentUser?.telegram_id || tg.initDataUnsafe?.user?.id || '';
-  // x-telegram-id НЕ является аутентификацией: его можно подделать.
-  // Настоящая проверка должна быть на сервере (проверка initData от Telegram + RLS).
+  // Кто делает запрос, база узнаёт из токена сессии (вход через tg-auth), а права проверяет RLS.
+  const token = (await getAccessToken()) || CONFIG.SUPABASE_KEY;
   const headers = {
     'apikey': CONFIG.SUPABASE_KEY,
-    'Authorization': `Bearer ${CONFIG.SUPABASE_KEY}`,
+    'Authorization': `Bearer ${token}`,
     'Content-Type': 'application/json',
-    ...(tgId ? { 'x-telegram-id': String(tgId) } : {}),
     ...(options.headers || {})
   };
   const res = await fetch(url, { ...options, headers });
+  if (res.status === 401 && hasSession() && !retried) {
+    // Токен протух раньше срока (сон телефона, сбитые часы) — обновляем и повторяем один раз.
+    await forceRefresh();
+    return sbRest(path, options, true);
+  }
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
     throw new Error(`HTTP ${res.status}: ${errText.slice(0, 300)}`);
