@@ -2,166 +2,85 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Маршрутизатор доставок v3.2</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>Доставки</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <script>window.initGoogleMap = window.initGoogleMap || function() {};</script>
-  <link rel="stylesheet" href="./css/style.css?v=347">
+  <link rel="stylesheet" href="./css/style.css?v=348">
 </head>
 <body>
 
-  <div class="header">
-    <h1>🚚 Маршрутизатор v3.2</h1>
-    <div class="header-badges">
-      <span class="badge badge-amber" id="db-status-badge">Загрузка...</span>
-      <span class="badge badge-blue" id="orders-count">Задач: 0</span>
+  <!-- ВЕРХНЯЯ ПАНЕЛЬ -->
+  <header class="topbar">
+    <div class="topbar-title" id="topbar-title">Маршрут</div>
+    <div class="topbar-right">
+      <span class="role-pill" id="db-status-badge">Загрузка…</span>
+      <!-- GPS и настройки: видны только водителю и админу -->
+      <div id="gps-broadcast-bar" style="display:none; gap:6px; align-items:center;">
+        <button type="button" class="gps-chip" id="gps-chip" onclick="window.pingDriverLocation()" title="Обновить мою позицию">
+          <span class="gps-dot"></span><span id="gps-chip-text">GPS</span>
+        </button>
+        <button type="button" class="icon-btn" onclick="window.openSettings()" aria-label="Настройки">⚙️</button>
+      </div>
     </div>
-  </div>
+  </header>
 
-  <!-- ЭКРАН 1: ЗАКАЗЫ И МАРШРУТ -->
+  <!-- ЭКРАН 1: МАРШРУТ И ЗАДАЧИ -->
   <div class="screen active" id="screen-orders">
     <div class="scroll-area" id="orders-scroll">
 
-      <!-- Панель фиксации геопозиции по действиям водителя (без фонового эфира) -->
-      <div class="gps-bar" id="gps-broadcast-bar" style="display:none;">
-        <div>
-          <div style="font-size:13px; font-weight:700;">📍 Позиция водителя</div>
-          <div style="font-size:11px; color:#6b7280;" id="gps-status-text">Обновляется при входе, навигаторе и отметке шага</div>
-        </div>
-        <button type="button" class="wh-btn wh-btn-edit" id="auto-loc-btn" onclick="window.toggleAutoLocation()" style="display:none;">🔄 Авто</button>
-        <button type="button" class="wh-btn wh-btn-map" id="gps-toggle-btn" onclick="window.pingDriverLocation()">📍 Обновить</button>
-      </div>
-
-      <!-- Настройка радиуса поиска попутных складов (для водителя / админа) -->
-      <div class="card" id="driver-radius-card" style="display:none; padding:12px;">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-          <span style="font-size:13px; font-weight:700;">🎯 Радиус складов по пути</span>
-          <span style="font-size:12px; font-weight:700; color:#2563eb;" id="driver-radius-value">10 км</span>
-        </div>
-        <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px;">
-          <button type="button" class="wh-btn wh-btn-edit" id="rad-preset-3" onclick="window.setDriverRadiusPreset(3)">3 км</button>
-          <button type="button" class="wh-btn wh-btn-edit" id="rad-preset-5" onclick="window.setDriverRadiusPreset(5)">5 км</button>
-          <button type="button" class="wh-btn wh-btn-map" id="rad-preset-10" onclick="window.setDriverRadiusPreset(10)">10 км</button>
-          <button type="button" class="wh-btn wh-btn-edit" id="rad-preset-15" onclick="window.setDriverRadiusPreset(15)">15 км</button>
-          <button type="button" class="wh-btn wh-btn-edit" id="rad-preset-20" onclick="window.setDriverRadiusPreset(20)">20 км</button>
-        </div>
-        <div style="display:flex; align-items:center; gap:8px;">
-          <input type="number" id="driver-radius-custom" min="1" max="100" step="0.5" placeholder="Свой радиус, км" style="padding:7px 10px; font-size:13px; flex:1;" onkeydown="if(event.key==='Enter') window.applyCustomDriverRadius()">
-          <button type="button" class="btn btn-secondary" style="width:auto; padding:7px 12px; font-size:12px; white-space:nowrap;" onclick="window.applyCustomDriverRadius()">Применить</button>
-        </div>
-        <div style="font-size:11px; color:#6b7280; margin-top:6px;">Меньше радиус — при высокой загрузке; больше — когда есть свободное окно.</div>
-      </div>
-
-      <!-- Форма добавления заказа или забора со склада (сворачивается по нажатию на заголовок) -->
-      <div class="card">
-        <div onclick="window.toggleOrderForm()" style="display:flex; justify-content:space-between; align-items:center; cursor:pointer; margin-bottom:10px;">
-          <span style="font-size:15px; font-weight:700;">➕ Добавить в план на сегодня</span>
-          <span id="order-form-arrow" style="font-size:12px;">▼</span>
-        </div>
-
-        <div id="order-form-body" style="display:none;">
-
-        <!-- Переключатель режима: Доставка клиенту / Забор со склада на завтра -->
-        <div style="display:flex; gap:6px; margin-bottom:12px;">
-          <button type="button" id="mode-delivery-btn" class="btn btn-primary" style="padding:8px; font-size:12px;" onclick="window.setTaskMode('delivery')">🏠 Доставка клиенту</button>
-          <button type="button" id="mode-pickup-btn" class="btn btn-outline" style="padding:8px; font-size:12px;" onclick="window.setTaskMode('pickup')">🏭 Забор со склада (на завтра)</button>
-        </div>
-
-        <div class="input-group">
-          <label>💼 Менеджер заказа</label>
-          <select id="ord-manager-select"></select>
-        </div>
-
-        <div class="input-group" id="client-address-group">
-          <label>Адрес клиента (Киев или область)</label>
-          <div class="coords-row">
-            <input type="text" id="ord-address" autocomplete="off" placeholder="Начни вводить улицу: Старо..., Воло..., Героїв..." oninput="window.handleSafeAddressInput(this.value)" onkeydown="if(event.key==='Enter') window.geocodeClientAddress()">
-            <button type="button" class="btn btn-secondary" style="width:auto; padding:10px 10px; white-space:nowrap;" onclick="window.geocodeClientAddress()" id="geo-btn">🔍 Найти</button>
-            <button type="button" class="btn btn-secondary" style="width:auto; padding:10px 10px;" onclick="window.startPickMode('order')">📍</button>
+      <!-- Активный маршрут -->
+      <div id="route-result-container" style="display:none;">
+        <div class="card">
+          <div class="route-head">
+            <div>
+              <div class="route-head-title" id="route-progress-text">Маршрут</div>
+              <div class="route-stats" id="route-stats-inline"></div>
+            </div>
+            <button type="button" class="wh-btn wh-btn-nav" onclick="window.switchTab('map')">🗺️ Карта</button>
           </div>
-          <div class="geo-suggestions" id="geo-suggestions"></div>
-          <div id="ord-coords-status" style="font-size:11px; color:#6b7280; margin-top:4px;">Введи минимум 3 буквы улицы (например: Старо..., Воло..., Героїв...)</div>
-          <input type="hidden" id="ord-lat" value="">
-          <input type="hidden" id="ord-lng" value="">
+          <div class="progress"><span id="route-progress-bar" style="width:0%"></span></div>
         </div>
-
-        <div class="input-group" id="client-phone-group">
-          <label>Телефон клиента (для чата в Telegram)</label>
-          <input type="tel" id="ord-phone" placeholder="067 123 45 67 или +380...">
-        </div>
-
-        <div class="input-group">
-          <label id="ord-note-label">Комментарий / № заказа / сумма</label>
-          <input type="text" id="ord-note" placeholder="Заказ №4521, сумма 4200 грн, этаж, код">
-        </div>
-
-        <div class="input-group">
-          <label id="ord-wh-label">С каких складов нужно собрать товар?</label>
-          <input type="text" id="ord-wh-filter" placeholder="Быстрый фильтр складов..." style="margin-bottom:6px; padding:7px 10px; font-size:13px;" oninput="window.renderOrderWarehouseChips()">
-          <div class="wh-selector-grid" id="ord-wh-chips"></div>
-        </div>
-
-        <!-- Отправка Новой почтой: показывается только в режиме «Забор со склада» -->
-        <div class="input-group" id="np-send-group" style="display:none;">
-          <label style="display:flex; align-items:center; gap:8px;"><input type="checkbox" id="ord-np-send" style="width:auto;" onchange="window.toggleNpSizeGroup()"> 📮 Для отправки Новой почтой</label>
-          <div id="np-size-group" style="display:none; margin-top:6px;">
-            <label>Размер посылки</label>
-            <select id="ord-np-size">
-              <option value="small">📦 Мелкий</option>
-              <option value="large">🛋️ Крупногабарит</option>
-            </select>
-          </div>
-        </div>
-
-        <div class="input-group">
-          <label style="display:flex; align-items:center; gap:8px;"><input type="checkbox" id="ord-urgent" style="width:auto;"> 🔥 Срочно (уведомить водителя)</label>
-        </div>
-
-        <button type="button" class="btn btn-primary" id="add-order-submit-btn" onclick="window.addOrder()">Добавить заказ в базу</button>
-
-        </div>
+        <div id="route-outside-banner"></div>
+        <div id="route-steps-list"></div>
+        <div id="gmaps-links-container" class="route-footer"></div>
       </div>
 
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-        <span class="section-title" style="margin:0;">📋 Задачи на сегодня (<span id="ord-list-count">0</span>)</span>
-        <button type="button" class="wh-btn wh-btn-del" onclick="window.clearAllOrders()" id="clear-orders-btn" style="display:none;">Очистить всё</button>
+      <!-- Задачи -->
+      <div class="section-head">
+        <span class="section-title">Задачи · <span id="ord-list-count">0</span></span>
+        <button type="button" class="link-btn danger" onclick="window.clearAllOrders()" id="clear-orders-btn" style="display:none;">Очистить всё</button>
       </div>
       <div id="orders-list"></div>
 
+      <!-- Построение маршрута -->
       <div id="build-route-block" style="display:none; margin-top:12px;">
-        <div class="card" style="padding:12px;">
-          <div class="input-group" style="margin-bottom:8px;">
-            <label>Точка старта (откуда выезжаешь)</label>
+        <div class="card">
+          <div class="input-group" id="start-point-group">
+            <label>Откуда выезжаю</label>
             <select id="start-point-select"></select>
           </div>
-          <div class="input-group" style="margin-bottom:10px;">
-            <label>Конечная остановка (куда вернуться в конце смены)</label>
+          <div class="hint-text" id="start-point-hint" style="display:none; margin:0 2px 12px;">Выполненные точки остаются на месте — новый порядок считается от последней выполненной точки.</div>
+          <div class="input-group">
+            <label>Где заканчиваю</label>
             <select id="end-point-select">
-              <option value="none">🏁 Закончить на последней точке</option>
-              <option value="home">🏠 Дом (Оболонь • 50.5015, 30.4948)</option>
-              <option value="office">🏢 Офис (50.4738, 30.5880)</option>
+              <option value="none">🏁 На последней точке</option>
+              <option value="home">🏠 Дом</option>
+              <option value="office">🏢 Офис</option>
             </select>
           </div>
-          <button type="button" class="btn btn-success" onclick="window.buildOptimalRoute()" id="build-btn">🚀 Построить оптимальный маршрут</button>
+          <button type="button" class="btn btn-success" onclick="window.buildOptimalRoute()" id="build-btn">🚀 Построить маршрут</button>
         </div>
-      </div>
-
-      <div id="route-result-container" style="display:none; margin-top:14px;">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-          <span class="section-title" style="margin:0;">🧭 Активный маршрут (<span id="route-stats-inline"></span>)</span>
-          <button type="button" class="wh-btn wh-btn-map" onclick="window.switchTab('map')">На карту 🗺️</button>
-        </div>
-        <div id="route-steps-list"></div>
-        <div id="gmaps-links-container" style="margin-top:10px; display:flex; flex-direction:column; gap:8px;"></div>
       </div>
 
     </div>
+    <button type="button" class="fab" id="add-fab" onclick="window.openOrderForm()"><span>＋</span> Задача</button>
   </div>
 
-  <!-- ЭКРАН 2: GOOGLE КАРТА -->
+  <!-- ЭКРАН 2: КАРТА -->
   <div class="screen" id="screen-map">
     <div class="pick-banner" id="pick-banner">
-      <span id="pick-banner-text">📍 Кликни на точку на карте</span>
+      <span id="pick-banner-text">📍 Нажми на точку на карте</span>
       <button type="button" class="pick-cancel" onclick="window.cancelPickMode()">Отмена</button>
     </div>
 
@@ -174,53 +93,57 @@
     <div id="map"></div>
 
     <div class="route-summary-bar" id="route-summary-bar">
-      <div>
+      <div style="min-width:0;">
         <div style="font-weight:700;" id="map-route-stats">Маршрут построен</div>
-        <div style="font-size:11px; color:#6b7280;">Синие — склады, Зеленые — клиенты, Красные — Новая почта, 🏁 — финиш</div>
+        <div class="map-legend">
+          <span><i style="background:#2563eb"></i>Склад</span>
+          <span><i style="background:#10b981"></i>Клиент</span>
+          <span><i style="background:#dc2626"></i>Новая почта</span>
+        </div>
       </div>
-      <button type="button" class="wh-btn wh-btn-nav" onclick="window.switchTab('orders')">К списку 📋</button>
+      <button type="button" class="wh-btn wh-btn-nav" onclick="window.switchTab('orders')">📋 Список</button>
     </div>
   </div>
 
-  <!-- ЭКРАН 3: ОБЩАЯ БАЗА СКЛАДОВ -->
+  <!-- ЭКРАН 3: СКЛАДЫ -->
   <div class="screen" id="screen-warehouses">
     <div class="scroll-area" id="warehouses-scroll">
       <div class="search-box">
-        <input type="text" id="wh-search" placeholder="🔍 Поиск склада, пароля или телефона..." oninput="window.renderWarehousesList()">
+        <input type="search" id="wh-search" placeholder="🔍 Склад, пароль или телефон" oninput="window.renderWarehousesList()">
       </div>
 
       <div class="card">
         <div class="card-header-toggle" onclick="window.toggleAddForm()">
-          <span id="form-title">➕ Добавить новый склад</span>
-          <span id="form-arrow">▼</span>
+          <span id="form-title">＋ Новый склад</span>
+          <span id="form-arrow" class="muted">▼</span>
         </div>
         <div class="form-body" id="add-form-body">
           <input type="hidden" id="wh-edit-id" value="">
           <div class="input-group">
-            <label>Название склада</label>
-            <input type="text" id="wh-name" placeholder="Название склада">
+            <label>Название</label>
+            <input type="text" id="wh-name" placeholder="Например: Склад Geberit">
           </div>
           <div class="input-group">
             <label>Телефон кладовщика</label>
             <input type="tel" id="wh-phone" placeholder="+380671234567">
           </div>
           <div class="input-group">
-            <label>Координаты ворот (Широта, Долгота)</label>
+            <label>Координаты ворот</label>
             <div class="coords-row">
               <input type="text" id="wh-coords" placeholder="50.4501, 30.5234">
-              <button type="button" class="btn btn-secondary" style="width: auto; white-space: nowrap; padding: 10px 12px;" onclick="window.startPickMode('warehouse')">📍 На карте</button>
+              <button type="button" class="btn btn-secondary btn-sm" onclick="window.startPickMode('warehouse')">📍 На карте</button>
             </div>
           </div>
           <div class="input-group">
-            <label>Примечание / пароль на охране / ворота</label>
-            <input type="text" id="wh-note" placeholder="Пароль на КПП, график, ворота...">
+            <label>Пароль на охране, ворота, график</label>
+            <input type="text" id="wh-note" placeholder="Код КПП, номер ворот…">
           </div>
-                    <div class="input-group">
-            <label style="display:flex; align-items:center; gap:8px;"><input type="checkbox" id="wh-is-np" style="width:auto;"> 📮 Отделение Новой почты</label>
+          <div class="input-group">
+            <label class="check-row"><input type="checkbox" id="wh-is-np"> 📮 Отделение Новой почты</label>
           </div>
           <div class="form-actions">
-            <button type="button" class="btn btn-primary" id="save-wh-btn" onclick="window.saveWarehouse()">Сохранить в облако</button>
-            <button type="button" class="btn btn-outline" id="cancel-edit-btn" style="display:none; width:auto; padding:0 14px;" onclick="window.resetWhForm()">Отмена</button>
+            <button type="button" class="btn btn-primary" id="save-wh-btn" onclick="window.saveWarehouse()">Сохранить</button>
+            <button type="button" class="btn btn-outline" id="cancel-edit-btn" style="display:none; width:auto; padding:0 16px;" onclick="window.resetWhForm()">Отмена</button>
           </div>
         </div>
       </div>
@@ -229,86 +152,184 @@
     </div>
   </div>
 
-  <!-- ЭКРАН 4: ПАНЕЛЬ АДМИНИСТРАТОРА И РЕКВИЗИТЫ ФОП -->
+  <!-- ЭКРАН 4: АДМИН -->
   <div class="screen" id="screen-admin">
     <div class="scroll-area">
+      <div class="section-head"><span class="section-title">Машины онлайн</span></div>
+      <div class="card" id="admin-live-drivers"></div>
+
+      <div class="section-head"><span class="section-title">Реквизиты ФОП</span></div>
       <div class="card">
-        <div style="font-size:15px; font-weight:700; margin-bottom:8px;">💳 Реквизиты ФОП для оплаты</div>
         <div class="input-group">
-          <label>Название ФОП (для быстрого выбора)</label>
-          <input type="text" id="req-fop-name" placeholder="Например: ФОП Чуприна І.І. (Приват)">
+          <label>Название (для быстрого выбора)</label>
+          <input type="text" id="req-fop-name" placeholder="ФОП Іваненко (Приват)">
         </div>
         <div class="input-group">
-          <label>Полный текст реквизитов (IBAN, ЄДРПОУ, назначение)</label>
-          <textarea id="req-fop-details" rows="4" style="width:100%; padding:10px; border-radius:10px; border:1px solid #d1d5db; font-family:inherit; font-size:13px; box-sizing:border-box;" placeholder="ФОП Чуприна Ігор Іванович&#10;ЄДРПОУ: 1234567890&#10;IBAN: UA00305299000002600...&#10;Призначення: Оплата за сантехніку"></textarea>
+          <label>Реквизиты целиком</label>
+          <textarea id="req-fop-details" rows="4" placeholder="ФОП Іваненко Іван Іванович&#10;ЄДРПОУ: 1234567890&#10;IBAN: UA00…&#10;Призначення: Оплата за сантехніку"></textarea>
         </div>
-        <button type="button" class="btn btn-primary" onclick="window.addRequisite()">➕ Сохранить реквизиты ФОП</button>
+        <button type="button" class="btn btn-primary" onclick="window.addRequisite()">Сохранить реквизиты</button>
         <div id="admin-requisites-list" style="margin-top:12px;"></div>
       </div>
 
+      <div class="section-head"><span class="section-title">Добавить сотрудника</span></div>
       <div class="card">
-        <div style="font-size:15px; font-weight:700; margin-bottom:8px;">📡 Живой мониторинг машин</div>
-        <div id="admin-live-drivers"></div>
-      </div>
-
-      <div class="card">
-        <div style="font-size:15px; font-weight:700; margin-bottom:8px;">👥 Выдать доступ менеджеру / водителю</div>
         <div class="input-group">
-          <label>Telegram ID сотрудника (можно узнать через @userinfobot)</label>
-          <input type="number" id="admin-new-tgid" placeholder="Например: 123456789">
+          <label>Telegram ID (узнать: @userinfobot)</label>
+          <input type="number" id="admin-new-tgid" placeholder="123456789">
         </div>
         <div class="input-group">
-          <label>Имя сотрудника</label>
+          <label>Имя</label>
           <input type="text" id="admin-new-name" placeholder="Менеджер Олена">
         </div>
         <div class="input-group">
-          <label>Роль в системе</label>
+          <label>Роль</label>
           <select id="admin-new-role">
-            <option value="manager">💼 Менеджер (добавление заказов и просмотр карты)</option>
-            <option value="driver">🚚 Водитель (маршруты и трансляция GPS)</option>
-            <option value="admin">👑 Администратор (полный доступ)</option>
+            <option value="manager">💼 Менеджер — задачи и карта</option>
+            <option value="driver">🚚 Водитель — маршрут и GPS</option>
+            <option value="admin">👑 Администратор — всё</option>
           </select>
         </div>
         <button type="button" class="btn btn-primary" onclick="window.addUserManually()">Сохранить сотрудника</button>
       </div>
 
-      <div class="section-title">📋 Зарегистрированные пользователи</div>
+      <div class="section-head"><span class="section-title">Сотрудники</span></div>
       <div id="admin-users-list"></div>
     </div>
   </div>
 
-  <!-- МОДАЛЬНОЕ ОКНО ВЫБОРА РЕКВИЗИТОВ ФОП -->
-  <div id="req-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.55); z-index:9999; align-items:flex-end; justify-content:center;">
-    <div style="background:var(--tg-theme-bg-color, #ffffff); color:var(--tg-theme-text-color, #111827); width:100%; max-width:500px; border-radius:18px 18px 0 0; padding:16px; max-height:80vh; overflow-y:auto; box-shadow:0 -4px 20px rgba(0,0,0,0.2);">
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-        <div style="font-size:16px; font-weight:700;">💳 Выбери ФОП для отправки</div>
-        <button type="button" class="wh-btn wh-btn-del" onclick="window.closeRequisitesModal()">✕ Закрыть</button>
+  <!-- ШТОРКА: НОВАЯ ЗАДАЧА -->
+  <div id="order-sheet" class="sheet-backdrop" onclick="if(event.target===this) window.closeOrderForm()">
+    <div class="sheet">
+      <div class="sheet-head">
+        <div class="sheet-title">Новая задача</div>
+        <button type="button" class="icon-btn" onclick="window.closeOrderForm()" aria-label="Закрыть">✕</button>
       </div>
-      <div id="req-modal-hint" style="font-size:12px; color:#6b7280; margin-bottom:10px;">Нажми на нужный ФОП — реквизиты скопируются, и откроется чат с клиентом.</div>
+
+      <div class="segmented">
+        <button type="button" id="mode-delivery-btn" class="on" onclick="window.setTaskMode('delivery')">🏠 Доставка клиенту</button>
+        <button type="button" id="mode-pickup-btn" onclick="window.setTaskMode('pickup')">🏭 Забор со склада</button>
+      </div>
+
+      <div class="input-group" id="client-address-group">
+        <label>Адрес клиента</label>
+        <div class="coords-row">
+          <input type="text" id="ord-address" autocomplete="off" placeholder="Улица и дом" oninput="window.handleSafeAddressInput(this.value)" onkeydown="if(event.key==='Enter') window.geocodeClientAddress()">
+          <button type="button" class="act-btn blue" onclick="window.geocodeClientAddress()" id="geo-btn" aria-label="Найти адрес">🔍</button>
+          <button type="button" class="act-btn" onclick="window.startPickMode('order')" aria-label="Указать на карте">📍</button>
+        </div>
+        <div class="geo-suggestions" id="geo-suggestions"></div>
+        <div class="hint-text" id="ord-coords-status">Начни вводить улицу — появятся подсказки</div>
+        <input type="hidden" id="ord-lat" value="">
+        <input type="hidden" id="ord-lng" value="">
+      </div>
+
+      <div class="input-group" id="client-phone-group">
+        <label>Телефон клиента</label>
+        <input type="tel" id="ord-phone" placeholder="067 123 45 67">
+      </div>
+
+      <div class="input-group">
+        <label id="ord-note-label">Комментарий</label>
+        <input type="text" id="ord-note" placeholder="№ заказа, сумма, этаж, код">
+      </div>
+
+      <div class="input-group">
+        <label id="ord-wh-label">Склады, где забрать товар</label>
+        <input type="search" id="ord-wh-filter" placeholder="Поиск склада" style="margin-bottom:8px;" oninput="window.renderOrderWarehouseChips()">
+        <div class="wh-selector-grid" id="ord-wh-chips"></div>
+      </div>
+
+      <div class="input-group" id="np-send-group" style="display:none;">
+        <label class="check-row"><input type="checkbox" id="ord-np-send" onchange="window.toggleNpSizeGroup()"> 📮 Отправить Новой почтой</label>
+        <div id="np-size-group" style="display:none; margin-top:8px;">
+          <select id="ord-np-size">
+            <option value="small">📦 Мелкая посылка</option>
+            <option value="large">🛋️ Крупногабарит</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="input-group">
+        <label>Менеджер</label>
+        <select id="ord-manager-select"></select>
+      </div>
+
+      <div class="input-group">
+        <label class="check-row"><input type="checkbox" id="ord-urgent"> 🔥 Срочно — уведомить водителя</label>
+      </div>
+
+      <button type="button" class="btn btn-primary" id="add-order-submit-btn" onclick="window.addOrder()">Добавить задачу</button>
+    </div>
+  </div>
+
+  <!-- ШТОРКА: НАСТРОЙКИ ВОДИТЕЛЯ -->
+  <div id="settings-sheet" class="sheet-backdrop" onclick="if(event.target===this) window.closeSettings()">
+    <div class="sheet">
+      <div class="sheet-head">
+        <div class="sheet-title">Настройки</div>
+        <button type="button" class="icon-btn" onclick="window.closeSettings()" aria-label="Закрыть">✕</button>
+      </div>
+
+      <div class="field-label">Моя позиция</div>
+      <div class="card" style="background:var(--bg); box-shadow:none;">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:10px;">
+          <div class="small muted" id="gps-status-text" style="flex:1;">Обновляется автоматически</div>
+          <button type="button" class="wh-btn wh-btn-edit" id="auto-loc-btn" onclick="window.toggleAutoLocation()" style="display:none;">🔄 Авто</button>
+        </div>
+        <button type="button" class="btn btn-secondary" style="margin-top:10px;" onclick="window.pingDriverLocation()">📍 Обновить сейчас</button>
+      </div>
+
+      <div id="driver-radius-card" style="display:none;">
+        <div class="field-label" style="margin-top:6px;">Склады по пути: радиус <span id="driver-radius-value" style="color:var(--accent);">10 км</span></div>
+        <div class="preset-row">
+          <button type="button" class="wh-btn wh-btn-edit" id="rad-preset-3" onclick="window.setDriverRadiusPreset(3)">3</button>
+          <button type="button" class="wh-btn wh-btn-edit" id="rad-preset-5" onclick="window.setDriverRadiusPreset(5)">5</button>
+          <button type="button" class="wh-btn wh-btn-map" id="rad-preset-10" onclick="window.setDriverRadiusPreset(10)">10</button>
+          <button type="button" class="wh-btn wh-btn-edit" id="rad-preset-15" onclick="window.setDriverRadiusPreset(15)">15</button>
+          <button type="button" class="wh-btn wh-btn-edit" id="rad-preset-20" onclick="window.setDriverRadiusPreset(20)">20</button>
+        </div>
+        <div class="coords-row">
+          <input type="number" id="driver-radius-custom" min="1" max="100" step="0.5" placeholder="Свой радиус, км" onkeydown="if(event.key==='Enter') window.applyCustomDriverRadius()">
+          <button type="button" class="btn btn-outline btn-sm" onclick="window.applyCustomDriverRadius()">OK</button>
+        </div>
+        <div class="hint-text">Нажми на 🚚 на карте — покажет склады в этом радиусе по пути к следующей точке.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ШТОРКА: ВЫБОР РЕКВИЗИТОВ ФОП -->
+  <div id="req-modal" class="sheet-backdrop" onclick="if(event.target===this) window.closeRequisitesModal()">
+    <div class="sheet">
+      <div class="sheet-head">
+        <div class="sheet-title">Реквизиты ФОП</div>
+        <button type="button" class="icon-btn" onclick="window.closeRequisitesModal()" aria-label="Закрыть">✕</button>
+      </div>
+      <div id="req-modal-hint" class="hint-text" style="margin:0 0 12px;">Нажми на ФОП — реквизиты скопируются, и откроется чат с клиентом.</div>
       <div id="req-modal-list"></div>
     </div>
   </div>
-  
- <!-- МОДАЛЬНОЕ ОКНО РЕДАКТИРОВАНИЯ ЗАДАЧИ -->
-  <div id="edit-order-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.55); z-index:9999; align-items:flex-end; justify-content:center;">
-    <div style="background:var(--tg-theme-bg-color, #ffffff); color:var(--tg-theme-text-color, #111827); width:100%; max-width:500px; border-radius:18px 18px 0 0; padding:16px; max-height:90vh; overflow-y:auto; box-shadow:0 -4px 20px rgba(0,0,0,0.2);">
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-        <div style="font-size:16px; font-weight:700;" id="edit-ord-title">✏️ Доставка</div>
-        <button type="button" class="wh-btn wh-btn-del" onclick="window.closeEditOrder()">✕ Закрыть</button>
+
+  <!-- ШТОРКА: РЕДАКТИРОВАНИЕ ЗАДАЧИ -->
+  <div id="edit-order-modal" class="sheet-backdrop" onclick="if(event.target===this) window.closeEditOrder()">
+    <div class="sheet">
+      <div class="sheet-head">
+        <div class="sheet-title" id="edit-ord-title">✏️ Доставка</div>
+        <button type="button" class="icon-btn" onclick="window.closeEditOrder()" aria-label="Закрыть">✕</button>
       </div>
 
       <div class="input-group" id="edit-ord-address-group">
         <label>Адрес клиента</label>
         <div class="coords-row">
           <input type="text" id="edit-ord-address" autocomplete="off" placeholder="Улица, дом, город">
-          <button type="button" class="btn btn-secondary" style="width:auto; padding:10px 10px; white-space:nowrap;" onclick="window.findEditOrderAddress()">🔍 Найти</button>
+          <button type="button" class="act-btn blue" onclick="window.findEditOrderAddress()" aria-label="Найти адрес">🔍</button>
         </div>
-        <input type="text" id="edit-ord-coords" placeholder="Координаты: широта, долгота" style="margin-top:6px;">
+        <input type="text" id="edit-ord-coords" placeholder="Координаты: широта, долгота" style="margin-top:8px;">
       </div>
 
       <div class="input-group">
         <label>Телефон клиента</label>
-        <input type="tel" id="edit-ord-phone" placeholder="+380...">
+        <input type="tel" id="edit-ord-phone" placeholder="+380…">
       </div>
 
       <div class="input-group">
@@ -317,7 +338,7 @@
       </div>
 
       <div class="input-group" id="edit-ord-manager-group">
-        <label>💼 Менеджер</label>
+        <label>Менеджер</label>
         <select id="edit-ord-manager"></select>
       </div>
 
@@ -326,45 +347,47 @@
         <div class="wh-selector-grid" id="edit-ord-wh-chips"></div>
       </div>
 
-      <div id="edit-ord-status" style="font-size:11px; color:#6b7280; margin-bottom:8px;"></div>
-      <button type="button" class="btn btn-primary" onclick="window.saveEditOrder()">💾 Сохранить</button>
+      <div id="edit-ord-status" class="hint-text" style="margin-bottom:10px;"></div>
+      <button type="button" class="btn btn-primary" onclick="window.saveEditOrder()">Сохранить</button>
     </div>
   </div>
-  
-  <!-- НИЖНЯЯ ПАНЕЛЬ НАВИГАЦИИ -->
-  <div class="tab-bar">
+
+  <!-- НИЖНЯЯ НАВИГАЦИЯ -->
+  <nav class="tab-bar">
     <button type="button" class="tab-btn active" id="tab-orders" onclick="window.switchTab('orders')">
-      <span class="tab-icon">📦</span>
-      <span>Заказы</span>
+      <span class="tab-icon">🧭</span><span>Маршрут</span>
     </button>
     <button type="button" class="tab-btn" id="tab-map" onclick="window.switchTab('map')">
-      <span class="tab-icon">🗺️</span>
-      <span>Карта</span>
+      <span class="tab-icon">🗺️</span><span>Карта</span>
     </button>
     <button type="button" class="tab-btn" id="tab-warehouses" onclick="window.switchTab('warehouses')">
-      <span class="tab-icon">🏭</span>
-      <span>Склады (<span id="wh-count-tab">0</span>)</span>
+      <span class="tab-icon">🏭</span><span>Склады<span id="wh-count-tab" class="hidden">0</span></span>
     </button>
     <button type="button" class="tab-btn" id="tab-admin" style="display:none;" onclick="window.switchTab('admin')">
-      <span class="tab-icon">👑</span>
-      <span>Админ</span>
+      <span class="tab-icon">👑</span><span>Админ</span>
     </button>
-  </div>
+  </nav>
 
   <script>
-    // Сворачивание и раскрытие формы «Добавить в план на сегодня»
-    window.toggleOrderForm = function () {
-      const body = document.getElementById('order-form-body');
-      const arrow = document.getElementById('order-form-arrow');
-      const isOpen = body.style.display !== 'none';
-      body.style.display = isOpen ? 'none' : 'block';
-      arrow.textContent = isOpen ? '▼' : '▲';
-    };
-    window.openOrderForm = function () {
-      document.getElementById('order-form-body').style.display = 'block';
-      document.getElementById('order-form-arrow').textContent = '▲';
-    };
+    // Шторки: новая задача и настройки
+    (function () {
+      function show(id) { var el = document.getElementById(id); if (el) el.style.display = 'flex'; }
+      function hide(id) { var el = document.getElementById(id); if (el) el.style.display = 'none'; }
+      window.openOrderForm = function () { show('order-sheet'); };
+      window.closeOrderForm = function () {
+        hide('order-sheet');
+        var sug = document.getElementById('geo-suggestions');
+        if (sug) sug.classList.remove('open');
+      };
+      window.toggleOrderForm = function () {
+        var el = document.getElementById('order-sheet');
+        if (el && el.style.display === 'flex') window.closeOrderForm(); else window.openOrderForm();
+      };
+      window.openSettings = function () { show('settings-sheet'); };
+      window.closeSettings = function () { hide('settings-sheet'); };
+    })();
   </script>
+
   <!--
     Версия для сброса кэша Telegram WebView. При КАЖДОМ деплое меняй v=... во ВСЕХ строках ниже
     (и в style.css в <head>): import map подставляет версию во все внутренние импорты модулей.
@@ -372,18 +395,18 @@
   <script type="importmap">
   {
     "imports": {
-      "./js/app.js": "./js/app.js?v=347",
-      "./js/config.js": "./js/config.js?v=347",
-      "./js/geo.js": "./js/geo.js?v=347",
-      "./js/gps.js": "./js/gps.js?v=347",
-      "./js/notify.js": "./js/notify.js?v=347",
-      "./js/route.js": "./js/route.js?v=347",
-      "./js/state.js": "./js/state.js?v=347",
-      "./js/ui-admin.js": "./js/ui-admin.js?v=347",
-      "./js/ui-map.js": "./js/ui-map.js?v=347",
-      "./js/ui-orders.js": "./js/ui-orders.js?v=347",
-      "./js/ui-warehouses.js": "./js/ui-warehouses.js?v=347",
-      "./js/utils.js": "./js/utils.js?v=347"
+      "./js/app.js": "./js/app.js?v=348",
+      "./js/config.js": "./js/config.js?v=348",
+      "./js/geo.js": "./js/geo.js?v=348",
+      "./js/gps.js": "./js/gps.js?v=348",
+      "./js/notify.js": "./js/notify.js?v=348",
+      "./js/route.js": "./js/route.js?v=348",
+      "./js/state.js": "./js/state.js?v=348",
+      "./js/ui-admin.js": "./js/ui-admin.js?v=348",
+      "./js/ui-map.js": "./js/ui-map.js?v=348",
+      "./js/ui-orders.js": "./js/ui-orders.js?v=348",
+      "./js/ui-warehouses.js": "./js/ui-warehouses.js?v=348",
+      "./js/utils.js": "./js/utils.js?v=348"
     }
   }
   </script>

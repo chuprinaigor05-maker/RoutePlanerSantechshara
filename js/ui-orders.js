@@ -1,10 +1,11 @@
 import {
   state, sbRest, haptic, isPickupOnlyTask, getManagerDisplayName,
-  canManageRoute, copyToClipboard, openTelegramChat
+  canManageRoute, copyToClipboard, openTelegramChat, showToast
 } from './state.js';
 import { esc, normalizeUaPhone, toNumber, isValidLatLng } from './utils.js';
 import {
-  pruneRouteToOrders, commitRouteChange, clearAllRoutes
+  pruneRouteToOrders, commitRouteChange, clearAllRoutes, syncStepsWithOrder,
+  isOwnRoute, buildOptimalRoute, renderRouteUI
 } from './route.js';
 import { notify } from './notify.js';
 
@@ -18,8 +19,8 @@ export function setTaskMode(mode) {
   const delBtn = document.getElementById('mode-delivery-btn');
   const pickBtn = document.getElementById('mode-pickup-btn');
   if (delBtn && pickBtn) {
-    delBtn.className = isPickup ? 'btn btn-outline' : 'btn btn-primary';
-    pickBtn.className = isPickup ? 'btn btn-primary' : 'btn btn-outline';
+    delBtn.classList.toggle('on', !isPickup);
+    pickBtn.classList.toggle('on', isPickup);
   }
 
   const addrGroup = document.getElementById('client-address-group');
@@ -35,20 +36,15 @@ export function setTaskMode(mode) {
   if (npGroup) npGroup.style.display = isPickup ? 'block' : 'none';
   if (!isPickup) resetNpFields();
 
-  if (isPickup) {
-    if (noteLabel) noteLabel.textContent = 'Что забираем / комментарий (на завтра)';
-    if (noteInput) noteInput.placeholder = 'Например: 2 инсталляции Geberit + сифоны, забрать в машину на завтра';
-    if (whLabel) whLabel.textContent = 'С какого склада забрать товар на завтра?';
-    if (submitBtn) submitBtn.textContent = 'Добавить забор со склада (на завтра)';
-  } else {
-    if (noteLabel) noteLabel.textContent = 'Комментарий / № заказа / сумма';
-    if (noteInput) noteInput.placeholder = 'Заказ №4521, сумма 4200 грн, этаж, код';
-    if (whLabel) whLabel.textContent = 'С каких складов нужно собрать товар?';
-    if (submitBtn) submitBtn.textContent = 'Добавить заказ в базу';
-  }
+  if (noteLabel) noteLabel.textContent = isPickup ? 'Что забираем' : 'Комментарий';
+  if (noteInput) noteInput.placeholder = isPickup ? '2 инсталляции Geberit + сифоны' : '№ заказа, сумма, этаж, код';
+  if (whLabel) whLabel.textContent = isPickup ? 'С какого склада забрать' : 'Склады, где забрать товар';
+  if (submitBtn) submitBtn.textContent = submitLabel(isPickup);
 
   haptic('select');
 }
+
+const submitLabel = (isPickup) => (isPickup ? 'Добавить забор' : 'Добавить доставку');
 
 /** Показывает выбор размера посылки, только если стоит галочка «Для отправки Новой почтой». */
 export function toggleNpSizeGroup() {
@@ -115,7 +111,7 @@ export function renderOrderWarehouseChips() {
   );
 
   if (filtered.length === 0) {
-    container.innerHTML = '<div style="font-size:12px; color:#6b7280;">Склады не найдены</div>';
+    container.innerHTML = '<div class="small muted">Склады не найдены</div>';
     return;
   }
 
@@ -124,7 +120,7 @@ export function renderOrderWarehouseChips() {
     const active = state.selectedWhForOrder.has(idNum);
     return `
       <button type="button" class="wh-chip ${active ? 'selected' : ''}" data-act="toggleWh" data-id="${idNum}">
-        ${active ? '✅' : '🏭'} ${esc(w.name)}
+        ${active ? '✓' : (w.is_np ? '📮' : '🏭')} ${esc(w.name)}
       </button>`;
   }).join('');
 }
@@ -227,108 +223,122 @@ export async function addOrder() {
     document.getElementById('ord-note').value = '';
     document.getElementById('ord-lat').value = '';
     document.getElementById('ord-lng').value = '';
-    document.getElementById('ord-coords-status').textContent = 'Введи минимум 3 буквы улицы (например: Старо..., Воло..., Героїв...)';
+    document.getElementById('ord-coords-status').textContent = 'Начни вводить улицу — появятся подсказки';
     state.selectedWhForOrder.clear();
     renderOrderWarehouseChips();
     resetNpFields();
-
+    window.closeOrderForm?.();
     haptic('success');
+
+    // Маршрут уже идёт — сразу встраиваем новую задачу. Выполненные точки остаются на местах.
+    if (inserted && inserted[0] && isOwnRoute()) {
+      await buildOptimalRoute({ auto: true });
+      showToast('Задача добавлена в маршрут');
+    } else {
+      showToast('Задача добавлена');
+    }
   } catch (err) {
     alert('Ошибка добавления задачи: ' + err.message);
   } finally {
     btn.disabled = false;
-    btn.textContent = isPickup ? 'Добавить забор со склада (на завтра)' : 'Добавить заказ в базу';
+    btn.textContent = submitLabel(isPickup);
   }
+}
+
+/** Карточка одной задачи. */
+function taskCardHtml(o) {
+  const canRoute = canManageRoute();
+  const isPickup = isPickupOnlyTask(o);
+  const isNpSend = isPickup && o.np_send === true;
+  const whNames = (o.warehouse_ids || [])
+    .map(id => state.warehouses.find(w => Number(w.id) === Number(id))?.name)
+    .filter(Boolean);
+  const isDone = o.status === 'delivered';
+  const phone = normalizeUaPhone(o.client_phone);
+  const mgrName = getManagerDisplayName(o.manager_id);
+  const id = Number(o.id);
+
+  // Для забора главное — склад и что забираем. Для доставки — адрес клиента.
+  const title = isPickup ? (whNames.join(', ') || 'Склад') : (o.address || '');
+  const icon = isNpSend ? '📮' : (isPickup ? '🏭' : '🏠');
+  const iconClass = isNpSend ? 'np' : (isPickup ? 'pickup' : '');
+
+  const tags = [
+    isPickup
+      ? (isNpSend
+        ? `<span class="tag tag-red">📮 Новая почта · ${o.np_size === 'large' ? 'крупная' : 'мелкая'}</span>`
+        : '<span class="tag tag-amber">Забор на завтра</span>')
+      : '',
+    mgrName ? `<span class="tag tag-blue">💼 ${esc(mgrName)}</span>` : ''
+  ].filter(Boolean).join('');
+
+  const actions = [
+    (!isPickup && phone) ? `<button type="button" class="act-btn blue" data-act="openChat" data-phone="${esc(phone)}" title="Чат в Telegram" aria-label="Чат">✈️</button>` : '',
+    (!isPickup && phone) ? `<button type="button" class="act-btn" data-act="copy" data-text="${esc(phone)}" title="Скопировать номер" aria-label="Скопировать номер">📞</button>` : '',
+    !isPickup ? `<button type="button" class="act-btn" data-act="openReq" data-phone="${esc(phone)}" title="Реквизиты" aria-label="Реквизиты">💳</button>` : '',
+    canRoute ? `<button type="button" class="act-btn" onclick="window.editOrder(${id})" title="Изменить" aria-label="Изменить">✏️</button>` : '',
+    `<button type="button" class="act-btn danger" data-act="deleteOrder" data-id="${id}" title="Удалить" aria-label="Удалить">🗑️</button>`
+  ].join('');
+
+  return `
+    <div class="task-card ${isDone ? 'done' : ''}">
+      <div class="task-top">
+        <div class="task-icon ${iconClass}">${icon}</div>
+        <div class="task-main">
+          <div class="task-title">${esc(title)}</div>
+          ${tags ? `<div class="tags">${tags}</div>` : ''}
+          ${o.note ? `<div class="task-note">${esc(o.note)}</div>` : ''}
+          ${(!isPickup && whNames.length) ? `<div class="task-meta">🏭 ${esc(whNames.join(', '))}</div>` : ''}
+        </div>
+      </div>
+      <div class="task-actions">
+        <button type="button" class="wh-btn ${isDone ? 'wh-btn-edit' : 'wh-btn-map'} done-btn" style="padding:11px;" data-act="toggleOrder" data-id="${id}" data-next="${isDone ? '0' : '1'}">${isDone ? '↩️ Вернуть' : '✅ Готово'}</button>
+        ${actions}
+      </div>
+    </div>`;
 }
 
 export function renderOrdersList() {
   const listEl = document.getElementById('orders-list');
-  const countBadge = document.getElementById('orders-count');
   const listCount = document.getElementById('ord-list-count');
   const canRoute = canManageRoute();
   const buildBlock = document.getElementById('build-route-block');
   const clearBtn = document.getElementById('clear-orders-btn');
 
-  if (countBadge) countBadge.textContent = `Задач: ${state.orders.length}`;
-  if (listCount) listCount.textContent = state.orders.length;
+  const active = state.orders.filter(o => o.status !== 'delivered');
+  const done = state.orders.filter(o => o.status === 'delivered');
+
+  if (listCount) listCount.textContent = active.length;
   if (clearBtn) clearBtn.style.display = (canRoute && state.orders.length > 0) ? 'inline-block' : 'none';
   if (buildBlock) buildBlock.style.display = (canRoute && state.orders.length > 0) ? 'block' : 'none';
 
-  if (!listEl) return;
-  if (state.orders.length === 0) {
-    listEl.innerHTML = '<div class="empty-state">Задач на сегодня пока нет.<br>Добавь доставку клиенту или забор со склада.</div>';
-    return;
+  if (listEl) {
+    if (state.orders.length === 0) {
+      listEl.innerHTML = `
+        <div class="empty-state">
+          <span class="empty-icon">📦</span>
+          Задач пока нет.<br>Нажми «＋ Задача», чтобы добавить доставку или забор со склада.
+        </div>`;
+    } else {
+      // Активные сверху, выполненные свёрнуты внизу — список не превращается в кашу.
+      listEl.innerHTML = (active.length
+        ? active.map(taskCardHtml).join('')
+        : '<div class="empty-state"><span class="empty-icon">🎉</span>Все задачи выполнены</div>')
+        + (done.length
+          ? `<details class="done-group"><summary>✓ Выполненные · ${done.length}</summary>${done.map(taskCardHtml).join('')}</details>`
+          : '');
+    }
   }
 
-  listEl.innerHTML = state.orders.map((o, idx) => {
-    const isPickup = isPickupOnlyTask(o);
-    const isNpSend = isPickup && o.np_send === true;
-    const whNames = (o.warehouse_ids || [])
-      .map(id => state.warehouses.find(w => Number(w.id) === Number(id))?.name)
-      .filter(Boolean);
-    const isDone = o.status === 'delivered';
-    const phone = normalizeUaPhone(o.client_phone);
-    const mgrName = getManagerDisplayName(o.manager_id);
-
-    const npBadge = isNpSend
-      ? `<span style="background:#fee2e2; color:#b91c1c; font-size:11px; font-weight:700; padding:2px 7px; border-radius:6px;">📮 НП · ${o.np_size === 'large' ? '🛋️ крупногабарит' : '📦 мелкий'}</span>`
-      : '';
-
-    const badges = [
-      isPickup
-        ? '<span style="background:#fef3c7; color:#b45309; font-size:11px; font-weight:700; padding:2px 7px; border-radius:6px;">📦 Забор на завтра</span>'
-        : '<span style="background:#ecfdf5; color:#047857; font-size:11px; font-weight:700; padding:2px 7px; border-radius:6px;">🏠 Доставка</span>',
-      npBadge,
-      mgrName
-        ? `<span style="background:#eff6ff; color:#1d4ed8; font-size:11px; font-weight:600; padding:2px 7px; border-radius:6px;">💼 ${esc(mgrName)}</span>`
-        : ''
-    ].join(' ');
-
-    // Для забора главное — склад и что забираем. Для доставки — адрес клиента.
-    const title = isPickup
-      ? `🏭 ${whNames.join(', ') || 'Склад'}${isNpSend ? ' → 📮 Новая почта' : ''}`
-      : (o.address || '');
-
-    const note = o.note
-      ? `<div style="font-size:13px; margin-top:6px; line-height:1.35;">📝 ${esc(o.note)}</div>`
-      : '';
-
-    const whLine = (!isPickup && whNames.length > 0)
-      ? `<div style="font-size:11px; color:#6b7280; margin-top:4px;">🏭 Склады: ${esc(whNames.join(', '))}</div>`
-      : '';
-
-    const secondary = [
-      (!isPickup && phone) ? `<button type="button" class="wh-btn wh-btn-nav" style="padding:6px 10px; font-size:12px;" onclick="(function(){try{navigator.clipboard.writeText('${esc(phone)}')}catch(e){} alert('Номер скопирован: ${esc(phone)}\\nОткрой звонилку и вставь номер.');})()">📞 Скопировать номер</button>` : '',
-      (!isPickup && phone) ? `<button type="button" class="wh-btn wh-btn-map" style="padding:6px 10px; font-size:12px;" data-act="openChat" data-phone="${esc(phone)}">✈️ Чат</button>` : '',
-      !isPickup ? `<button type="button" class="wh-btn wh-btn-edit" style="padding:6px 10px; font-size:12px;" data-act="openReq" data-phone="${esc(phone)}">💳 Реквизиты</button>` : '',
-      canRoute ? `<button type="button" class="wh-btn wh-btn-edit" style="padding:6px 10px; font-size:12px;" onclick="window.editOrder(${Number(o.id)})">✏️ Изменить</button>` : '',
-      `<button type="button" class="wh-btn wh-btn-del" style="padding:6px 9px; font-size:13px; margin-left:auto;" data-act="deleteOrder" data-id="${Number(o.id)}">🗑️</button>`
-    ].join('');
-
-    return `
-      <div class="order-card ${isDone ? 'done' : ''}" style="border:1px solid rgba(128,128,128,0.2); border-radius:12px; padding:10px; margin-bottom:8px; ${isDone ? 'opacity:0.55;' : ''}">
-        <div style="display:flex; gap:10px; align-items:flex-start;">
-          <div class="order-num">${idx + 1}</div>
-          <div style="flex:1; min-width:0;">
-            <div style="font-size:15px; font-weight:700; line-height:1.3; word-break:break-word;">${esc(title)}</div>
-            <div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:5px;">${badges}</div>
-            ${note}
-            ${whLine}
-          </div>
-        </div>
-        <div style="margin-top:10px;">
-          <button type="button" class="wh-btn ${isDone ? 'wh-btn-edit' : 'wh-btn-map'}" style="width:100%; padding:8px; font-size:14px;" data-act="toggleOrder" data-id="${Number(o.id)}" data-next="${isDone ? '0' : '1'}">${isDone ? '↩️ Вернуть в работу' : '✅ Выполнено'}</button>
-          <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:6px;">${secondary}</div>
-        </div>
-      </div>`;
-  }).join('');
+  // Подсказка «новые задачи не в маршруте» зависит от списка задач.
+  renderRouteUI();
 }
 
 // ---------- Окно редактирования задачи ----------
 
 let editDraft = null; // { id, isPickup, whIds: Set<number> }
 
-function setEditStatus(text, color = '#6b7280') {
+function setEditStatus(text, color = 'var(--hint)') {
   const el = document.getElementById('edit-ord-status');
   if (el) {
     el.textContent = text;
@@ -340,13 +350,13 @@ function renderEditWarehouseChips() {
   const box = document.getElementById('edit-ord-wh-chips');
   if (!box || !editDraft) return;
   if (state.warehouses.length === 0) {
-    box.innerHTML = '<div style="font-size:12px; color:#6b7280;">Складов нет</div>';
+    box.innerHTML = '<div class="small muted">Складов нет</div>';
     return;
   }
   box.innerHTML = state.warehouses.map(w => {
     const id = Number(w.id);
     const on = editDraft.whIds.has(id);
-    return `<button type="button" class="wh-chip ${on ? 'selected' : ''}" onclick="window.toggleEditOrderWh(${id})">${on ? '✅' : '🏭'} ${esc(w.name)}</button>`;
+    return `<button type="button" class="wh-chip ${on ? 'selected' : ''}" onclick="window.toggleEditOrderWh(${id})">${on ? '✓' : (w.is_np ? '📮' : '🏭')} ${esc(w.name)}</button>`;
   }).join('');
 }
 
@@ -517,8 +527,11 @@ export async function saveEditOrder() {
     const inRoute = state.builtRouteSteps.some(st =>
       Number(st.orderId) === id || (st.orderIds || []).map(Number).includes(id)
     );
-    if (inRoute) {
-      alert('Задача изменена. Нажми «Пересчитать маршрут», чтобы маршрут показал новые данные.');
+    if (inRoute && isOwnRoute()) {
+      await buildOptimalRoute({ auto: true });
+      showToast('Задача изменена, маршрут обновлён');
+    } else {
+      showToast('Задача изменена');
     }
   } catch (err) {
     alert('Ошибка сохранения задачи: ' + err.message);
@@ -535,6 +548,7 @@ export async function toggleOrderDelivered(orderId, markDelivered) {
     if (target) target.status = markDelivered ? 'delivered' : 'new';
     renderOrdersList();
     haptic('light');
+    await syncStepsWithOrder(orderId, markDelivered).catch(e => console.warn('route sync:', e));
   } catch (err) {
     alert('Ошибка обновления статуса: ' + err.message);
   }
@@ -546,10 +560,8 @@ export async function deleteOrder(orderId) {
     await sbRest(`orders?id=eq.${Number(orderId)}`, { method: 'DELETE' });
     state.orders = state.orders.filter(o => Number(o.id) !== Number(orderId));
     renderOrdersList();
-    if (pruneRouteToOrders()) {
-      await commitRouteChange();
-      alert('Задача удалена из маршрута. Пересчитай маршрут, чтобы обновить номера точек.');
-    }
+    if (pruneRouteToOrders()) await commitRouteChange();
+    showToast('Задача удалена');
     haptic('medium');
   } catch (err) {
     alert('Ошибка удаления задачи: ' + err.message);
@@ -593,12 +605,12 @@ export function openRequisitesModal(phone) {
   }
 
   if (!state.requisites || state.requisites.length === 0) {
-    listEl.innerHTML = '<div style="font-size:13px; color:#6b7280; padding:12px 0;">Реквизиты ФОП пока не добавлены. Добавь их во вкладке «👑 Админ».</div>';
+    listEl.innerHTML = '<div class="empty-state">Реквизиты ФОП пока не добавлены.<br>Их добавляет администратор во вкладке «Админ».</div>';
   } else {
     listEl.innerHTML = state.requisites.map((r, idx) => `
-      <div data-act="pickReq" data-idx="${idx}" style="border:1px solid #d1d5db; border-radius:12px; padding:12px; margin-bottom:10px; cursor:pointer;">
-        <div style="font-weight:700; font-size:14px; margin-bottom:4px;">💳 ${esc(r.fop_name)}</div>
-        <div style="font-size:12px; color:#4b5563; white-space:pre-line;">${esc(r.details)}</div>
+      <div class="card" data-act="pickReq" data-idx="${idx}" style="background:var(--bg); box-shadow:none; cursor:pointer;">
+        <div style="font-weight:700; margin-bottom:4px;">💳 ${esc(r.fop_name)}</div>
+        <div class="small muted" style="white-space:pre-line;">${esc(r.details)}</div>
       </div>`).join('');
   }
 
@@ -619,5 +631,5 @@ export async function selectAndCopyRequisite(idx) {
   if (ok) haptic('success');
   closeRequisitesModal();
   if (phone) openTelegramChat(phone);
-  else alert(ok ? 'Реквизиты скопированы' : 'Не удалось скопировать. Выдели текст вручную.');
+  else showToast(ok ? 'Реквизиты скопированы' : 'Не удалось скопировать — выдели текст вручную');
 }

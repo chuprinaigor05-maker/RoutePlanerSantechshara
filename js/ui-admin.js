@@ -24,18 +24,18 @@ export async function loadUsersList() {
     <div class="user-item">
       <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
         <div style="min-width:0;">
-          <div style="font-weight:600; font-size:14px;">${esc(u.full_name)}</div>
-          <div style="font-size:11px; color:#6b7280;">ID: ${esc(u.telegram_id)} ${u.username ? `(@${esc(u.username)})` : ''}</div>
+          <div style="font-weight:600;">${esc(u.full_name)}</div>
+          <div class="small muted">ID ${esc(u.telegram_id)} ${u.username ? `· @${esc(u.username)}` : ''}</div>
         </div>
-        <div style="display:flex; gap:6px; align-items:center; flex-shrink:0;">
-          <select style="width:auto; padding:5px 8px; font-size:12px;" data-change="role" data-id="${Number(u.telegram_id)}">
-            ${ROLE_OPTIONS.map(([value, label]) =>
-              `<option value="${value}" ${u.role === value ? 'selected' : ''}>${label}</option>`
-            ).join('')}
-          </select>
-          <button type="button" class="wh-btn wh-btn-edit" style="padding:3px 7px;" onclick="window.editUser(${Number(u.telegram_id)})">✏️</button>
-          <button type="button" class="wh-btn wh-btn-del" style="padding:3px 7px;" onclick="window.deleteUser(${Number(u.telegram_id)})">🗑️</button>
-        </div>
+        <button type="button" class="act-btn" onclick="window.editUser(${Number(u.telegram_id)})" aria-label="Изменить имя">✏️</button>
+      </div>
+      <div style="display:flex; gap:8px; align-items:center; margin-top:10px;">
+        <select style="flex:1; padding:9px 11px; font-size:14px;" data-change="role" data-id="${Number(u.telegram_id)}">
+          ${ROLE_OPTIONS.map(([value, label]) =>
+            `<option value="${value}" ${u.role === value ? 'selected' : ''}>${label}</option>`
+          ).join('')}
+        </select>
+        <button type="button" class="act-btn danger" onclick="window.deleteUser(${Number(u.telegram_id)})" aria-label="Удалить">🗑️</button>
       </div>
     </div>`).join('');
 }
@@ -173,14 +173,14 @@ export function renderAdminRequisites() {
   const listEl = document.getElementById('admin-requisites-list');
   if (!listEl) return;
   if (state.requisites.length === 0) {
-    listEl.innerHTML = '<div style="font-size:12px; color:#6b7280;">Пока не добавлено ни одного ФОП. Добавь первый выше.</div>';
+    listEl.innerHTML = '<div class="small muted">Пока нет ни одного ФОП.</div>';
     return;
   }
   listEl.innerHTML = state.requisites.map(r => `
-    <details style="border:1px solid rgba(128,128,128,0.2); border-radius:10px; margin-bottom:8px; padding:8px 10px;">
-      <summary style="cursor:pointer; font-size:13px; font-weight:700;">💳 ${esc(r.fop_name)}</summary>
-      <pre style="margin:8px 0 8px; font-family:inherit; font-size:11px; color:#4b5563; white-space:pre-wrap;">${esc(r.details)}</pre>
-      <button type="button" class="wh-btn wh-btn-del" style="padding:3px 7px;" data-act="delReq" data-id="${Number(r.id)}">🗑️ Удалить</button>
+    <details style="background:var(--bg); border-radius:12px; margin-bottom:8px; padding:10px 12px;">
+      <summary style="cursor:pointer; font-weight:600;">💳 ${esc(r.fop_name)}</summary>
+      <pre class="small muted" style="margin:8px 0; font-family:inherit; white-space:pre-wrap;">${esc(r.details)}</pre>
+      <button type="button" class="wh-btn wh-btn-del" data-act="delReq" data-id="${Number(r.id)}">🗑️ Удалить</button>
     </details>`).join('');
 }
 

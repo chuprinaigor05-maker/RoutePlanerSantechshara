@@ -19,6 +19,27 @@ const telegramStub = {
 export const tg = window.Telegram?.WebApp ?? telegramStub;
 tg.ready?.();
 tg.expand?.();
+// Шапка и фон Telegram в цвет приложения (фон приложения = secondary_bg_color).
+try {
+  tg.setHeaderColor?.('secondary_bg_color');
+  tg.setBackgroundColor?.('secondary_bg_color');
+} catch (e) { /* старые версии Telegram — не критично */ }
+
+let toastTimer = null;
+/** Короткое всплывающее сообщение внизу экрана (вместо alert для успешных действий). */
+export function showToast(text, ms = 2200) {
+  let el = document.getElementById('app-toast');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'app-toast';
+    el.className = 'toast';
+    document.body.appendChild(el);
+  }
+  el.textContent = text;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), ms);
+}
 
 export const supabase = createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_KEY);
 export const PICKUP_MARKER = '__WAREHOUSE_PICKUP__';

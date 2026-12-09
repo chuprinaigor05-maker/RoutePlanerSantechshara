@@ -9,9 +9,9 @@ export function populateStartSelect() {
   if (!sel) return;
   const currentVal = sel.value;
   sel.innerHTML = `
-    <option value="gps">📡 Моя текущая геопозиция (GPS)</option>
+    <option value="gps">📡 Где я сейчас (GPS)</option>
     <option value="default">🏠 ${esc(CONFIG.DEFAULT_START.label)}</option>
-    ${state.warehouses.map(w => `<option value="wh_${Number(w.id)}">🏭 Старт со склада: ${esc(w.name)}</option>`).join('')}
+    ${state.warehouses.map(w => `<option value="wh_${Number(w.id)}">${w.is_np ? '📮' : '🏭'} ${esc(w.name)}</option>`).join('')}
   `;
   if ([...sel.options].some(o => o.value === currentVal)) sel.value = currentVal;
 }
@@ -42,36 +42,34 @@ export function renderWarehousesList() {
     (w.note || '').toLowerCase().includes(query)
   );
 
-  const readOnlyNotice = !isAdmin
-    ? '<div style="font-size:12px; color:#6b7280; background:rgba(128,128,128,0.08); padding:8px 12px; border-radius:8px; margin-bottom:10px;">🔒 База складов в режиме просмотра (редактирование доступно только администратору)</div>'
-    : '';
-
   if (filtered.length === 0) {
-    listEl.innerHTML = readOnlyNotice + '<div style="text-align:center; color:#888; font-size:13px; padding:20px;">Склады не найдены.</div>';
+    listEl.innerHTML = '<div class="empty-state"><span class="empty-icon">🔍</span>Склады не найдены</div>';
     return;
   }
 
-  listEl.innerHTML = readOnlyNotice + filtered.map(w => {
+  listEl.innerHTML = filtered.map(w => {
     const id = Number(w.id);
     const phone = normalizeUaPhone(w.phone);
     const adminBtns = isAdmin
-      ? `<button type="button" class="wh-btn wh-btn-edit" data-act="editWh" data-id="${id}">✏️ Изм.</button>
-         <button type="button" class="wh-btn wh-btn-del" data-act="deleteWh" data-id="${id}">🗑️</button>`
+      ? `<button type="button" class="act-btn push-right" data-act="editWh" data-id="${id}" aria-label="Изменить">✏️</button>
+         <button type="button" class="act-btn danger" data-act="deleteWh" data-id="${id}" aria-label="Удалить">🗑️</button>`
       : '';
 
     return `
       <div class="wh-item">
-        <div class="wh-name">${w.is_np ? '📮 Новая почта: ' : '🏭 '}${esc(w.name)}</div>
-        ${w.note ? `<div class="wh-note-badge">🔑 ${esc(w.note)}</div>` : ''}
-        ${w.phone ? `
-          <div class="wh-phone-row">
-            <span class="wh-phone-text">📞 ${esc(w.phone)}</span>
-            <button type="button" class="wh-copy-btn" data-act="copy" data-text="${esc(phone || w.phone)}">📋 Копировать</button>
-          </div>` : ''}
-        <div class="wh-meta">🌐 ${esc(w.lat)}, ${esc(w.lng)}</div>
+        <div class="task-top">
+          <div class="task-icon ${w.is_np ? 'np' : 'pickup'}">${w.is_np ? '📮' : '🏭'}</div>
+          <div class="task-main">
+            <div class="wh-name">${esc(w.name)}</div>
+            ${w.is_np ? '<div class="tags"><span class="tag tag-red">Новая почта</span></div>' : ''}
+            ${w.note ? `<div class="code-note">🔑 ${esc(w.note)}</div>` : ''}
+            ${w.phone ? `<div class="task-meta" style="font-size:14px;">📞 <span class="wh-phone-text">${esc(w.phone)}</span></div>` : ''}
+          </div>
+        </div>
         <div class="wh-actions">
-          <button type="button" class="wh-btn wh-btn-map" data-act="focus" data-lat="${esc(w.lat)}" data-lng="${esc(w.lng)}">📍 Карта</button>
           <button type="button" class="wh-btn wh-btn-nav" data-act="openNav" data-lat="${esc(w.lat)}" data-lng="${esc(w.lng)}">🧭 Ехать</button>
+          <button type="button" class="wh-btn wh-btn-edit" data-act="focus" data-lat="${esc(w.lat)}" data-lng="${esc(w.lng)}">📍 Карта</button>
+          ${w.phone ? `<button type="button" class="act-btn" data-act="copy" data-text="${esc(phone || w.phone)}" aria-label="Скопировать номер">📋</button>` : ''}
           ${adminBtns}
         </div>
       </div>`;
@@ -133,7 +131,7 @@ export function editWarehouse(id) {
   document.getElementById('wh-coords').value = `${w.lat}, ${w.lng}`;
   document.getElementById('wh-note').value = w.note || '';
   document.getElementById('wh-is-np').checked = w.is_np === true;
-  document.getElementById('form-title').textContent = `✏️ Редактировать: ${w.name}`;
+  document.getElementById('form-title').textContent = `✏️ ${w.name}`;
   document.getElementById('save-wh-btn').textContent = 'Сохранить изменения';
   document.getElementById('cancel-edit-btn').style.display = 'inline-flex';
   toggleAddForm(true);
@@ -184,8 +182,8 @@ export function resetWhForm() {
   document.getElementById('wh-coords').value = '';
   document.getElementById('wh-note').value = '';
   document.getElementById('wh-is-np').checked = false;
-  document.getElementById('form-title').textContent = '➕ Добавить новый склад';
-  document.getElementById('save-wh-btn').textContent = 'Сохранить в облако';
+  document.getElementById('form-title').textContent = '＋ Новый склад';
+  document.getElementById('save-wh-btn').textContent = 'Сохранить';
   document.getElementById('cancel-edit-btn').style.display = 'none';
   toggleAddForm(false);
 }

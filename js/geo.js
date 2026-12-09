@@ -1,5 +1,6 @@
 import { CONFIG } from './config.js';
 import { state, tg } from './state.js';
+import { esc } from './utils.js';
 
 let safeGeoTimer = null;
 
@@ -61,7 +62,7 @@ export function handleSafeAddressInput(rawVal) {
       if (!response.ok || data.error) {
         sugBox.classList.remove('open');
         const errMsg = data.error ? data.error.message : `HTTP ${response.status}`;
-        statusEl.innerHTML = `<span style="color:#dc2626;">⚠️ Places (New): ${errMsg}</span>`;
+        statusEl.innerHTML = `<span style="color:#dc2626;">⚠️ Places (New): ${esc(errMsg)}</span>`;
         return;
       }
 
@@ -87,21 +88,18 @@ export function handleSafeAddressInput(rawVal) {
         .sort((a, b) => a.rank - b.rank)
         .slice(0, 6);
 
-      sugBox.style.cssText = 'background:#1e293b !important; border:1px solid #334155 !important; border-radius:10px; overflow:hidden; margin-top:6px;';
       sugBox.innerHTML = items.map(item => {
-        const safeId = item.placeId.replace(/'/g, "\\'");
-        const safeLabel = item.fullText.replace(', Україна', '').replace(', Украина', '').replace(/'/g, "\\'");
+        const label = item.fullText.replace(', Україна', '').replace(', Украина', '');
         return `
-          <div class="geo-sug-item" style="background:#1e293b !important; padding:10px 12px; border-bottom:1px solid #334155; cursor:pointer;" onclick="window.pickKyivPrediction('${safeId}', '${safeLabel}')">
-            <div style="font-weight:600; font-size:14px; color:#ffffff !important;">${item.mainText}</div>
-            ${item.secondaryText ? `<div style="font-size:12px; color:#cbd5e1 !important; margin-top:2px;">${item.secondaryText}</div>` : ''}
-          </div>
-        `;
+          <div class="geo-sug-item" data-act="pickPlace" data-place-id="${esc(item.placeId)}" data-label="${esc(label)}">
+            <div style="font-weight:600;">${esc(item.mainText)}</div>
+            ${item.secondaryText ? `<div class="small muted" style="margin-top:2px;">${esc(item.secondaryText)}</div>` : ''}
+          </div>`;
       }).join('');
       sugBox.classList.add('open');
     } catch (err) {
       sugBox.classList.remove('open');
-      statusEl.innerHTML = `<span style="color:#dc2626;">⚠️ Сетевая ошибка: ${err.message}</span>`;
+      statusEl.innerHTML = `<span style="color:#dc2626;">⚠️ Сетевая ошибка: ${esc(err.message)}</span>`;
     }
   }, 300);
 }
@@ -200,11 +198,9 @@ export function geocodeClientAddress(autoSelectFirst = false) {
           document.getElementById('ord-lat').value = parsed[0].lat.toFixed(6);
           document.getElementById('ord-lng').value = parsed[0].lng.toFixed(6);
           statusEl.innerHTML = `<span style="color:#059669;font-weight:600;">✅ Выбран 1-й вариант (или уточни ниже):</span>`;
-          sugBox.style.cssText = 'background:#1e293b !important; border:1px solid #334155 !important; border-radius:10px; overflow:hidden; margin-top:6px;';
-          sugBox.innerHTML = parsed.map(item => {
-            const safeTitle = item.title.replace(/'/g, "\\'");
-            return `<div class="geo-sug-item" style="background:#1e293b !important; padding:10px 12px; border-bottom:1px solid #334155; cursor:pointer; color:#ffffff !important; font-size:13px;" onclick="window.selectGeoCandidate(${item.lat}, ${item.lng}, '${safeTitle}')"><b>${item.title}</b></div>`;
-          }).join('');
+          sugBox.innerHTML = parsed.map(item =>
+            `<div class="geo-sug-item" data-act="pickGeo" data-lat="${esc(item.lat)}" data-lng="${esc(item.lng)}" data-label="${esc(item.title)}"><b>${esc(item.title)}</b></div>`
+          ).join('');
           sugBox.classList.add('open');
           return resolve(true);
         }

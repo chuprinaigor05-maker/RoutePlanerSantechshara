@@ -8,10 +8,12 @@ import { notify } from './notify.js';
 
 let mapRedrawCallback = null;
 let clearMapOverlaysCallback = null;
+let ordersChangedCallback = null;
 
-export function registerRouteCallbacks({ onRedrawMap, onClearOverlays }) {
+export function registerRouteCallbacks({ onRedrawMap, onClearOverlays, onOrdersChanged }) {
   mapRedrawCallback = onRedrawMap;
   clearMapOverlaysCallback = onClearOverlays;
+  ordersChangedCallback = onOrdersChanged;
 }
 
 const myId = () => Number(state.currentUser?.telegram_id);
@@ -258,16 +260,56 @@ export async function commitRouteChange({ fit = false } = {}) {
 
 /** Показывает или скрывает блок маршрута в зависимости от роли и наличия шагов. */
 export function renderRouteUI() {
-  const has = state.builtRouteSteps.length > 0;
+  const steps = state.builtRouteSteps;
+  const has = steps.length > 0;
   const visible = has && canManageRoute();
+  const own = isOwnRoute();
+
   document.getElementById('route-summary-bar')?.classList.toggle('active', visible);
   const container = document.getElementById('route-result-container');
   if (container) container.style.display = visible ? 'block' : 'none';
-  if (visible) {
-    setText('route-stats-inline', state.activeRouteStats);
-    setText('map-route-stats', state.activeRouteStats);
-    renderRouteStepsList();
+
+  // Параметры построения: когда часть пути пройдена, точка старта уже не важна.
+  const hasDone = own && steps.some(s => s.done && s.type !== 'finish');
+  const startGroup = document.getElementById('start-point-group');
+  if (startGroup) startGroup.style.display = hasDone ? 'none' : 'block';
+  const startHint = document.getElementById('start-point-hint');
+  if (startHint) startHint.style.display = hasDone ? 'block' : 'none';
+  const btn = document.getElementById('build-btn');
+  if (btn && !btn.disabled) btn.textContent = (has && own) ? '🔄 Обновить маршрут' : '🚀 Построить маршрут';
+
+  if (!visible) return;
+
+  const points = steps.filter(s => s.type !== 'finish');
+  const doneCount = points.filter(s => s.done).length;
+  setText('route-progress-text', doneCount
+    ? `Выполнено ${doneCount} из ${points.length}`
+    : `Маршрут · ${points.length} ${plural(points.length, 'точка', 'точки', 'точек')}`);
+  const bar = document.getElementById('route-progress-bar');
+  if (bar) bar.style.width = points.length ? `${Math.round(doneCount / points.length * 100)}%` : '0%';
+  setText('route-stats-inline', state.activeRouteStats);
+  setText('map-route-stats', state.activeRouteStats || 'Маршрут построен');
+
+  const outside = document.getElementById('route-outside-banner');
+  if (outside) {
+    const n = countTasksOutsideRoute();
+    outside.innerHTML = n > 0
+      ? `<div class="notice amber">
+           <span class="notice-text">🆕 ${n} ${plural(n, 'новая задача', 'новые задачи', 'новых задач')} ещё не в маршруте</span>
+           <button type="button" class="wh-btn wh-btn-nav" onclick="window.buildOptimalRoute()">Добавить</button>
+         </div>`
+      : '';
   }
+
+  renderRouteStepsList();
+}
+
+function plural(n, one, few, many) {
+  const m10 = n % 10;
+  const m100 = n % 100;
+  if (m10 === 1 && m100 !== 11) return one;
+  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
+  return many;
 }
 
 function getStartCoordinates() {
@@ -339,6 +381,7 @@ export async function moveRouteStep(idx, dir) {
   const j = idx + dir;
   if (j < 0 || j >= steps.length) return;
   if (steps[idx].type === 'finish' || steps[j].type === 'finish') return;
+  if (steps[idx].done || steps[j].done) return; // выполненные точки стоят на своих местах
 
   [steps[idx], steps[j]] = [steps[j], steps[idx]];
   steps[j].pinned = true;
@@ -500,35 +543,77 @@ function planStepOrder(nodes, startPos, endPoint, pins) {
   return improveOrder(withPins, startPos, endPoint);
 }
 
-export async function buildOptimalRoute() {
+/** Задачи, которые закрывает шаг при отметке «Выполнено»: одна (orderId) или несколько (отправка НП). */
+function stepCloseIds(st) {
+  if (Array.isArray(st.closeOrderIds)) return st.closeOrderIds.map(Number).filter(Number.isFinite);
+  return st.orderId ? [Number(st.orderId)] : [];
+}
+
+/**
+ * Выполненные точки своего сегодняшнего маршрута. При пересчёте они остаются на своих местах,
+ * а новый порядок считается только для того, что осталось — начиная от последней выполненной точки.
+ * Если задачу шага вернули в работу, шаг больше не считается выполненным.
+ */
+function getKeptDoneSteps() {
+  if (!isOwnRoute() || state.activeRouteDate !== getToday()) return [];
+  const byId = new Map(state.orders.map(o => [Number(o.id), o]));
+  const active = activeOrderIdSet();
+  return state.builtRouteSteps
+    .filter(st => {
+      if (!st.done || st.type === 'finish') return false;
+      if (state.ordersLoaded && !isStepAlive(st, active)) return false;
+      return stepCloseIds(st).every(id => !byId.has(id) || byId.get(id).status === 'delivered');
+    })
+    .map(st => ({ ...st }));
+}
+
+/** Сколько активных задач ещё не попало в показанный маршрут (для подсказки «Обновить маршрут»). */
+export function countTasksOutsideRoute() {
+  if (!isOwnRoute()) return 0;
+  const inRoute = new Set();
+  state.builtRouteSteps.forEach(st => stepOrderIds(st).forEach(id => inRoute.add(id)));
+  return state.orders.filter(o => o.status !== 'delivered' && !inRoute.has(Number(o.id))).length;
+}
+
+/**
+ * Строит или обновляет маршрут.
+ * auto = true — вызов после добавления задачи: без лишних сообщений и без перемещения карты.
+ */
+export async function buildOptimalRoute({ auto = false } = {}) {
   if (!canManageRoute()) {
-    alert('Строить маршрут может водитель или администратор.');
+    if (!auto) alert('Строить маршрут может водитель или администратор.');
     return;
   }
   const activeTasks = state.orders.filter(o => o.status !== 'delivered');
   if (activeTasks.length === 0) {
-    alert('Нет активных задач на сегодня.');
+    if (!auto) alert('Нет активных задач на сегодня.');
     return;
   }
 
   const pins = getRoutePins();
-  // Склады, которые водитель уже отметил «Выполнено» в своём сегодняшнем маршруте.
-  // При пересчёте посреди дня на них не нужно ехать второй раз.
+  const keptDone = getKeptDoneSteps();
+  // Склады, где товар уже забран: второй раз на них не едем.
   const visitedWhIds = new Set(
-    (isOwnRoute() && state.activeRouteDate === getToday())
-      ? state.builtRouteSteps
-          .filter(s => s.type === 'warehouse' && s.done)
-          .map(s => Number(s.warehouseId))
-      : []
+    keptDone.filter(s => s.type === 'warehouse').map(s => Number(s.warehouseId))
   );
+
   const btn = document.getElementById('build-btn');
-  btn.disabled = true;
-  btn.textContent = '⏳ Считаю маршрут...';
+  const btnLabel = btn?.textContent;
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '⏳ Считаю маршрут...';
+  }
   state.routeBusy = true;
 
   try {
-    const startPos = await getStartCoordinates();
+    // Старт маршрута на карте остаётся прежним, если часть пути уже пройдена.
+    const startPos = (keptDone.length && state.activeRouteStart)
+      ? state.activeRouteStart
+      : await getStartCoordinates();
     const endPoint = getSelectedEndPoint();
+    // Порядок оставшихся точек считаем от последней выполненной точки.
+    const lastDone = [...keptDone].reverse().find(s => isValidLatLng(s.lat, s.lng));
+    const planFrom = lastDone ? { lat: lastDone.lat, lng: lastDone.lng } : startPos;
 
     // Склады, которых уже нет в базе, не учитываем (иначе заказы «зависают» и молча пропадают).
     const knownWh = new Map(state.warehouses.map(w => [Number(w.id), w]));
@@ -559,11 +644,11 @@ export async function buildOptimalRoute() {
       }
     });
 
-    // Узлы маршрута: один склад = одна точка, один клиент = одна точка
+    // Узлы для расчёта: один склад = одна точка, один клиент = одна точка.
     const nodes = [];
-    const visitedSteps = []; // уже пройденные склады: идут в начало маршрута отмеченными
 
     [...requiredWhIds].forEach(id => {
+      if (visitedWhIds.has(id)) return; // уже пройден — стоит среди выполненных точек
       const wh = knownWh.get(id);
       const linkedPickupTasks = pickupTasksByWh.get(id) || [];
       const linkedTasks = activeTasks.filter(o => usableWhIds(o).includes(id));
@@ -573,8 +658,7 @@ export async function buildOptimalRoute() {
         ? linkedPickupTasks[0].id
         : null;
 
-      const visited = visitedWhIds.has(id);
-      (visited ? visitedSteps : nodes).push({
+      nodes.push({
         type: 'warehouse',
         warehouseId: id,
         orderId: singlePickupOrderId,
@@ -587,7 +671,7 @@ export async function buildOptimalRoute() {
         managerName: '',
         lat: wh.lat,
         lng: wh.lng,
-        done: visited
+        done: false
       });
     });
 
@@ -610,11 +694,12 @@ export async function buildOptimalRoute() {
       });
     });
 
-    // Закрепления считались по всему маршруту; пройденные склады стоят в начале,
+    // Закрепления считались по всему маршруту; выполненные точки стоят в начале,
     // поэтому места остальных точек сдвигаем на их количество.
-    const shift = visitedSteps.length;
+    const shift = keptDone.length;
+    const doneKeys = new Set(keptDone.map(stepKey));
     const planPins = pins
-      .filter(p => !visitedSteps.some(v => stepKey(v) === p.key))
+      .filter(p => !doneKeys.has(p.key))
       .map(p => ({ ...p, pos: Math.max(1, p.pos - shift) }));
 
     // Отправка Новой почтой: забранный товар везём в отделение НП, выбранное по пути.
@@ -645,10 +730,10 @@ export async function buildOptimalRoute() {
       };
     }
 
-    let planned;
+    let planned = [];
     if (npTemplate) {
       // Отбираем несколько отделений с наименьшим крюком и для каждого считаем маршрут целиком.
-      const base = planStepOrder(nodes, startPos, endPoint, planPins);
+      const base = planStepOrder(nodes, planFrom, endPoint, planPins);
       const candidates = npBranches
         .map(b => {
           const node = {
@@ -660,24 +745,26 @@ export async function buildOptimalRoute() {
             lat: b.lat,
             lng: b.lng
           };
-          return { node, cost: cheapestInsertionKm(base, startPos, endPoint, node) };
+          return { node, cost: cheapestInsertionKm(base, planFrom, endPoint, node) };
         })
         .sort((a, b) => a.cost - b.cost)
         .slice(0, NP_CANDIDATES);
 
       let bestLen = Infinity;
+      let found = null;
       candidates.forEach(({ node }) => {
-        const plan = planStepOrder([...nodes, node], startPos, endPoint, planPins);
+        const plan = planStepOrder([...nodes, node], planFrom, endPoint, planPins);
         if (plan.length !== nodes.length + 1) return;
-        const len = routeLength(plan, startPos, endPoint);
+        const len = routeLength(plan, planFrom, endPoint);
         if (len < bestLen) {
           bestLen = len;
-          planned = plan;
+          found = plan;
         }
       });
-      if (!planned) throw new Error('не удалось упорядочить точки');
-    } else {
-      planned = planStepOrder(nodes, startPos, endPoint, planPins);
+      if (!found) throw new Error('не удалось упорядочить точки');
+      planned = found;
+    } else if (nodes.length) {
+      planned = planStepOrder(nodes, planFrom, endPoint, planPins);
       if (planned.length !== nodes.length) {
         throw new Error('не удалось упорядочить точки');
       }
@@ -686,13 +773,13 @@ export async function buildOptimalRoute() {
       delete s.requiredWhIds;
       if (s.pinned) s.pinPos += shift;
     });
-    const steps = [...visitedSteps, ...planned];
+    const steps = [...keptDone, ...planned];
 
     if (endPoint) {
       steps.push({
         type: 'finish',
         title: `Конечная остановка: ${endPoint.label}`,
-        subtitle: `Завершение маршрута (${endPoint.lat}, ${endPoint.lng})`,
+        subtitle: 'Завершение маршрута',
         note: '',
         phone: '',
         managerName: '',
@@ -710,7 +797,7 @@ export async function buildOptimalRoute() {
     state.lastRouteKey = null;
 
     await syncRouteToCloud();
-    await mapRedrawCallback?.(startPos, steps, true);
+    await mapRedrawCallback?.(startPos, steps, !auto);
     renderRouteUI();
     haptic('success');
 
@@ -724,8 +811,10 @@ export async function buildOptimalRoute() {
     alert('Ошибка построения маршрута: ' + err.message);
   } finally {
     state.routeBusy = false;
-    btn.disabled = false;
-    btn.textContent = '🚀 Пересчитать маршрут';
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = btnLabel || '🔄 Обновить маршрут';
+    }
   }
 }
 
@@ -842,10 +931,7 @@ export async function toggleStepDone(idx) {
   const next = !st.done;
   state.routeBusy = true;
   try {
-    // Какие задачи закрывает этот шаг: одна (orderId) или несколько (отправка НП).
-    const closeIds = Array.isArray(st.closeOrderIds)
-      ? st.closeOrderIds.map(Number).filter(Number.isFinite)
-      : (st.orderId ? [Number(st.orderId)] : []);
+    const closeIds = stepCloseIds(st);
     if (closeIds.length) {
       await sbRest(`orders?id=in.(${closeIds.join(',')})`, {
         method: 'PATCH',
@@ -854,6 +940,7 @@ export async function toggleStepDone(idx) {
       state.orders
         .filter(o => closeIds.includes(Number(o.id)))
         .forEach(o => { o.status = next ? 'delivered' : 'new'; });
+      ordersChangedCallback?.(); // список задач сразу показывает новую отметку
     }
     st.done = next;
     await syncRouteToCloud();
@@ -867,6 +954,28 @@ export async function toggleStepDone(idx) {
   }
   renderRouteUI();
   if (state.activeRouteStart) mapRedrawCallback?.(state.activeRouteStart, state.builtRouteSteps, false);
+}
+
+/**
+ * Задачу отметили (или вернули) в списке задач — синхронизируем отметку точки маршрута,
+ * чтобы список и маршрут не расходились.
+ */
+export async function syncStepsWithOrder(orderId, delivered) {
+  if (!isOwnRoute()) return;
+  const id = Number(orderId);
+  let changed = false;
+  state.builtRouteSteps.forEach(st => {
+    const ids = stepCloseIds(st);
+    if (!ids.includes(id)) return;
+    // Шаг с несколькими задачами выполнен, только когда закрыты все.
+    const allDone = ids.every(x => state.orders.find(o => Number(o.id) === x)?.status === 'delivered');
+    const next = delivered ? allDone : false;
+    if (Boolean(st.done) !== next) {
+      st.done = next;
+      changed = true;
+    }
+  });
+  if (changed) await commitRouteChange();
 }
 
 /** Завершает свой маршрут: убирает его в базе и на экране. Задачи остаются в списке. */
@@ -952,100 +1061,177 @@ export function findEnRouteWarehouses(driver, radiusKm = 10) {
   return { list: candidates, nextTarget };
 }
 
+// ---------- Список точек маршрута ----------
+
+function stepNumClass(st) {
+  if (st.done) return 'step-done-mark';
+  if (st.type === 'finish') return 'step-finish';
+  if (st.type === 'np_drop' || (st.type === 'warehouse' && st.isNp)) return 'step-np';
+  if (st.type === 'warehouse') return 'step-wh';
+  return 'step-client';
+}
+
+function stepIcon(st) {
+  if (st.type === 'finish') return '🏁';
+  if (st.type === 'np_drop') return '📮';
+  if (st.type === 'warehouse') return st.isNp ? '📮' : '🏭';
+  return '🏠';
+}
+
+/** Короткий заголовок: номер точки уже виден в кружке, поэтому для клиента показываем просто адрес. */
+function stepDisplayTitle(st) {
+  if (st.type === 'client' && st.rawAddress) return st.rawAddress;
+  return st.title || '';
+}
+
+function stepInfoHtml(st) {
+  return `
+    ${st.managerName ? `<div class="step-mgr">💼 ${esc(st.managerName)}</div>` : ''}
+    ${st.subtitle ? `<div class="step-sub">${esc(st.subtitle)}</div>` : ''}
+    ${st.note ? `<div class="code-note">🔑 ${esc(st.note)}</div>` : ''}
+    ${st.pinned && !st.done ? '<div class="step-sub" style="color:var(--amber); font-weight:600;">📌 Место закреплено вручную</div>' : ''}`;
+}
+
+/** Кнопки связи: чат, номер, реквизиты (для клиента). */
+function contactButtons(st) {
+  const phone = normalizeUaPhone(st.phone);
+  const isClient = st.type === 'client';
+  return [
+    phone ? `<button type="button" class="act-btn blue" data-act="openChat" data-phone="${esc(phone)}" title="Чат в Telegram" aria-label="Чат">✈️</button>` : '',
+    phone ? `<button type="button" class="act-btn" data-act="copy" data-text="${esc(phone)}" title="Скопировать номер" aria-label="Скопировать номер">📞</button>` : '',
+    isClient ? `<button type="button" class="act-btn" data-act="openReq" data-phone="${esc(phone)}" title="Отправить реквизиты" aria-label="Реквизиты">💳</button>` : ''
+  ].join('');
+}
+
+/** Кнопки ⬆️⬇️: двигать можно только невыполненные точки и не выше выполненных. */
+function moveButtons(idx, size = '') {
+  const steps = state.builtRouteSteps;
+  const st = steps[idx];
+  if (!isOwnRoute() || st.done || st.type === 'finish') return '';
+  const upOff = idx === 0 || steps[idx - 1]?.done;
+  const downOff = idx === steps.length - 1 || steps[idx + 1]?.type === 'finish' || steps[idx + 1]?.done;
+  return `
+    <button type="button" class="act-btn ${size}" onclick="window.moveRouteStep(${idx}, -1)" ${upOff ? 'disabled' : ''} aria-label="Выше">↑</button>
+    <button type="button" class="act-btn ${size}" onclick="window.moveRouteStep(${idx}, 1)" ${downOff ? 'disabled' : ''} aria-label="Ниже">↓</button>`;
+}
+
+/** Большая карточка следующей точки: главное действие водителя. */
+function nextStepHtml(idx) {
+  const st = state.builtRouteSteps[idx];
+  const own = isOwnRoute();
+  const extra = contactButtons(st) + moveButtons(idx);
+  return `
+    <div class="next-label">Следующая точка</div>
+    <div class="card next-card">
+      <div class="task-top">
+        <div class="step-num ${stepNumClass(st)}">${st.type === 'finish' ? '🏁' : idx + 1}</div>
+        <div class="step-body">
+          <div class="step-title">${stepIcon(st)} ${esc(stepDisplayTitle(st))}</div>
+          ${stepInfoHtml(st)}
+        </div>
+      </div>
+      <div class="next-actions">
+        <button type="button" class="btn btn-primary" data-act="openNav" data-lat="${esc(st.lat)}" data-lng="${esc(st.lng)}">🧭 Навигатор</button>
+        ${own ? `<button type="button" class="btn btn-success" data-act="toggleStep" data-idx="${idx}">✅ Готово</button>` : ''}
+      </div>
+      ${extra.trim() ? `<div class="act-row" style="margin-top:10px;">${extra}</div>` : ''}
+    </div>`;
+}
+
+/** Компактная строка точки (впереди или уже выполненная). */
+function compactStepHtml(idx) {
+  const st = state.builtRouteSteps[idx];
+  const own = isOwnRoute();
+  const isFinish = st.type === 'finish';
+  // Связь с клиентом — на карточке следующей точки; здесь только перестановка, чтобы не было каши из кнопок.
+  const extra = st.done ? '' : moveButtons(idx, 'sm');
+  const toggle = (own && !isFinish)
+    ? `<button type="button" class="act-btn ${st.done ? '' : 'green'}" data-act="toggleStep" data-idx="${idx}" aria-label="${st.done ? 'Вернуть' : 'Выполнено'}">${st.done ? '↩️' : '✓'}</button>`
+    : '';
+  const nav = st.done
+    ? ''
+    : `<button type="button" class="act-btn blue" data-act="openNav" data-lat="${esc(st.lat)}" data-lng="${esc(st.lng)}" aria-label="Навигатор">🧭</button>`;
+  return `
+    <div class="route-step ${st.done ? 'done' : ''}">
+      <div class="step-num ${stepNumClass(st)}">${st.done ? '✓' : (isFinish ? '🏁' : idx + 1)}</div>
+      <div class="step-body">
+        <div class="step-title">${stepIcon(st)} ${esc(stepDisplayTitle(st))}</div>
+        ${st.done ? '' : stepInfoHtml(st)}
+        ${extra.trim() ? `<div class="step-actions">${extra}</div>` : ''}
+      </div>
+      <div class="step-side">${nav}${toggle}</div>
+    </div>`;
+}
+
 export function renderRouteStepsList() {
   const container = document.getElementById('route-steps-list');
-  const gmapsBox = document.getElementById('gmaps-links-container');
+  const footer = document.getElementById('gmaps-links-container');
   if (!container) return;
 
   const own = isOwnRoute();
-  const lastIdx = state.builtRouteSteps.length - 1;
-  let banner = '';
+  const steps = state.builtRouteSteps;
+  let html = '';
+
   if (!own) {
     const owner = state.driverLocations.find(d => Number(d.driver_id) === Number(state.routeOwnerId));
-    banner = `<div style="font-size:12px; color:#6b7280; background:rgba(128,128,128,0.08); padding:8px 12px; border-radius:8px; margin-bottom:10px;">👀 Маршрут водителя ${esc(owner?.driver_name || '')} — только просмотр</div>`;
+    html += `<div class="notice gray"><span class="notice-text">👀 Маршрут водителя ${esc(owner?.driver_name || '')} — только просмотр</span></div>`;
   }
 
-  container.innerHTML = banner + state.builtRouteSteps.map((st, idx) => {
-    const isFinish = st.type === 'finish';
-    const isClient = st.type === 'client';
-    const isNpDrop = st.type === 'np_drop';
-    const icon = isFinish ? '🏁' : (isNpDrop ? '📮' : (st.type === 'warehouse' ? (st.isNp ? '📮' : '🏭') : '🏠'));
-    const badgeClass = isClient ? 'step-client' : 'step-wh';
-    const badgeStyle = isFinish ? 'background:#f59e0b;' : (isNpDrop ? 'background:#dc2626;' : '');
-    const phone = normalizeUaPhone(st.phone);
+  const doneIdx = [];
+  const todoIdx = [];
+  steps.forEach((st, idx) => (st.done ? doneIdx : todoIdx).push(idx));
 
-    const managerRow = st.managerName
-      ? `<div style="font-size:11px; color:#2563eb; font-weight:600; margin-top:2px;">💼 Менеджер: ${esc(st.managerName)}</div>`
-      : '';
+  if (doneIdx.length) {
+    html += `
+      <details class="done-group">
+        <summary>✓ Выполнено · ${doneIdx.length}</summary>
+        ${doneIdx.map(compactStepHtml).join('')}
+      </details>`;
+  }
 
-    const pinBadge = st.pinned
-      ? `<span style="display:inline-block; font-size:11px; color:#b45309; font-weight:700; margin-left:6px;">📌 закреплено</span>`
-      : '';
+  const nextIdx = todoIdx.find(i => steps[i].type !== 'finish') ?? todoIdx[0];
+  if (nextIdx === undefined) {
+    html += '<div class="notice"><span class="notice-text">🎉 Все точки выполнены!</span></div>';
+  } else {
+    html += nextStepHtml(nextIdx);
+  }
 
-    let contacts = '';
-    if (phone) {
-      contacts = `
-        <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:5px;">
-          <button type="button" class="wh-btn wh-btn-map" style="padding:4px 8px; font-size:11px;" data-act="openChat" data-phone="${esc(phone)}">✈️ Чат</button>
-          <button type="button" class="wh-btn wh-btn-map" style="padding:4px 8px; font-size:11px;" data-act="copy" data-text="${esc(phone)}">📞 Скопировать номер</button>
-          ${isClient ? `<button type="button" class="wh-btn wh-btn-edit" style="padding:4px 8px; font-size:11px;" data-act="openReq" data-phone="${esc(phone)}">💳 Отправить реквизиты</button>` : ''}
-        </div>`;
-    } else if (isClient) {
-      contacts = `<div style="margin-top:5px;"><button type="button" class="wh-btn wh-btn-edit" style="padding:4px 8px; font-size:11px;" data-act="openReq" data-phone="">💳 Реквизиты</button></div>`;
+  const restIdx = todoIdx.filter(i => i !== nextIdx);
+  if (restIdx.length) {
+    html += `<div class="section-head"><span class="section-title">Дальше · ${restIdx.length}</span></div>`;
+    html += restIdx.map(compactStepHtml).join('');
+  }
+
+  container.innerHTML = html;
+
+  if (!footer) return;
+  // Ссылки на Google Maps — только по оставшимся точкам (не ведём через уже выполненные).
+  const remaining = steps.filter(s => !s.done && isValidLatLng(s.lat, s.lng));
+  const chunks = [];
+  for (let i = 0; i < remaining.length; i += 9) chunks.push(remaining.slice(i, i + 9));
+
+  const links = chunks.map((chunk, cIdx) => {
+    const dest = chunk[chunk.length - 1];
+    const waypoints = chunk.slice(0, -1).map(s => `${s.lat},${s.lng}`).join('|');
+    let url = `https://www.google.com/maps/dir/?api=1&destination=${dest.lat},${dest.lng}&travelmode=driving`;
+    if (cIdx > 0) {
+      // Начинаем часть с последней точки предыдущей части, а не с текущей позиции телефона.
+      const prev = chunks[cIdx - 1][chunks[cIdx - 1].length - 1];
+      url += `&origin=${prev.lat},${prev.lng}`;
     }
+    if (waypoints) url += `&waypoints=${encodeURIComponent(waypoints)}`;
+    const label = chunks.length > 1
+      ? `🗺️ Google Maps — часть ${cIdx + 1} из ${chunks.length}`
+      : '🗺️ Весь оставшийся путь в Google Maps';
+    return `<button type="button" class="btn btn-secondary" data-act="openUrl" data-url="${esc(url)}">${esc(label)}</button>`;
+  });
 
-    const moveButtons = (own && !isFinish)
-      ? `<button type="button" class="wh-btn wh-btn-edit" style="padding:4px 8px; font-size:12px;" onclick="window.moveRouteStep(${idx}, -1)" ${idx === 0 ? 'disabled' : ''}>⬆️</button>
-         <button type="button" class="wh-btn wh-btn-edit" style="padding:4px 8px; font-size:12px;" onclick="window.moveRouteStep(${idx}, 1)" ${(idx >= lastIdx - 1 && state.builtRouteSteps[idx + 1]?.type === 'finish') || idx === lastIdx ? 'disabled' : ''}>⬇️</button>`
-      : '';
-
-    return `
-      <div class="route-step ${st.done ? 'done' : ''}">
-        <div class="step-num ${badgeClass}" style="${badgeStyle}">${isFinish ? '🏁' : idx + 1}</div>
-        <div class="step-body">
-          <div class="step-title">${icon} ${esc(st.title)}${pinBadge}</div>
-          ${managerRow}
-          <div class="step-sub">${esc(st.subtitle)}</div>
-          ${st.note ? `<div class="wh-note-badge" style="margin-top:4px;">🔑 ${esc(st.note)}</div>` : ''}
-          ${contacts}
-          <div class="step-actions">
-            <button type="button" class="wh-btn wh-btn-nav" data-act="openNav" data-lat="${esc(st.lat)}" data-lng="${esc(st.lng)}">🧭 В навигатор</button>
-            <button type="button" class="wh-btn ${st.done ? 'wh-btn-edit' : 'wh-btn-map'}" data-act="toggleStep" data-idx="${idx}" ${own ? '' : 'disabled'}>${st.done ? '↩️ Вернуть' : '✅ Выполнено'}</button>
-            ${moveButtons}
-          </div>
-        </div>
-      </div>`;
-  }).join('');
-
-  if (own && state.builtRouteSteps.some(s => s.pinned)) {
-    container.insertAdjacentHTML('beforeend',
-      `<button type="button" class="btn btn-outline" onclick="window.resetRoutePins()" style="margin-top:10px; width:100%;">↺ Сбросить ручной порядок</button>`);
+  const tools = [];
+  if (own && steps.some(s => s.pinned && !s.done)) {
+    tools.push('<button type="button" class="btn btn-ghost" onclick="window.resetRoutePins()">↺ Сбросить ручной порядок</button>');
   }
-
   if (own) {
-    container.insertAdjacentHTML('beforeend',
-      `<button type="button" class="btn btn-outline" onclick="window.finishMyRoute()" style="margin-top:10px; width:100%;">🏁 Завершить маршрут</button>`);
+    tools.push('<button type="button" class="btn btn-ghost" onclick="window.finishMyRoute()">🏁 Завершить маршрут</button>');
   }
-
-  if (gmapsBox) {
-    const valid = state.builtRouteSteps.filter(s => isValidLatLng(s.lat, s.lng));
-    const chunks = [];
-    for (let i = 0; i < valid.length; i += 9) chunks.push(valid.slice(i, i + 9));
-
-    gmapsBox.innerHTML = chunks.map((chunk, cIdx) => {
-      const dest = chunk[chunk.length - 1];
-      const waypoints = chunk.slice(0, -1).map(s => `${s.lat},${s.lng}`).join('|');
-      let url = `https://www.google.com/maps/dir/?api=1&destination=${dest.lat},${dest.lng}&travelmode=driving`;
-      if (cIdx > 0) {
-        // Начинаем часть с последней точки предыдущей части, а не с текущей позиции телефона.
-        const prev = chunks[cIdx - 1][chunks[cIdx - 1].length - 1];
-        url += `&origin=${prev.lat},${prev.lng}`;
-      }
-      if (waypoints) url += `&waypoints=${encodeURIComponent(waypoints)}`;
-      const label = chunks.length > 1
-        ? `🗺️ Открыть в Google Maps (Часть ${cIdx + 1} из ${chunks.length})`
-        : '🗺️ Открыть весь маршрут в Google Maps';
-      return `<button type="button" class="btn btn-primary" data-act="openUrl" data-url="${esc(url)}">${esc(label)}</button>`;
-    }).join('');
-  }
+  footer.innerHTML = links.join('') + tools.join('');
 }

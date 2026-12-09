@@ -1,6 +1,6 @@
 import {
   state, tg, sbRest, canManageWarehouses, canBroadcastLocation, setupRealtimeSubscriptions,
-  openExternalUrl, openTelegramChat, copyToClipboard, haptic
+  openExternalUrl, openTelegramChat, copyToClipboard, haptic, showToast
 } from './state.js';
 import { toNumber, isValidLatLng } from './utils.js';
 import {
@@ -15,7 +15,7 @@ import {
 } from './gps.js';
 import {
   setTaskMode, renderOrderWarehouseChips, toggleOrderWarehouse,
-  loadOrders, addOrder, toggleOrderDelivered, deleteOrder, clearAllOrders,
+  loadOrders, addOrder, toggleOrderDelivered, deleteOrder, clearAllOrders, renderOrdersList,
   openRequisitesModal, closeRequisitesModal, selectAndCopyRequisite
 } from './ui-orders.js';
 import {
@@ -43,8 +43,12 @@ async function refreshAllSyncState() {
   ]);
 }
 
+const TAB_TITLES = { orders: 'Маршрут', map: 'Карта', warehouses: 'Склады', admin: 'Админ' };
+
 function switchTab(tab) {
   if (state.pickTarget && tab !== 'map') resetPickState();
+  const titleEl = document.getElementById('topbar-title');
+  if (titleEl) titleEl.textContent = TAB_TITLES[tab] || '';
   document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
   document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
   document.getElementById(`screen-${tab}`)?.classList.add('active');
@@ -66,15 +70,11 @@ function openNavigator(lat, lng) {
   openExternalUrl(`https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`);
 }
 
-async function copyWithFeedback(text, el) {
+async function copyWithFeedback(text) {
   if (!text) return;
   const ok = await copyToClipboard(text);
   if (ok) haptic('success');
-  if (el) {
-    const orig = el.textContent;
-    el.textContent = ok ? '✅ Скопировано' : '⚠️ Не вышло';
-    setTimeout(() => { el.textContent = orig; }, 1500);
-  }
+  showToast(ok ? `Скопировано: ${text}` : 'Не удалось скопировать');
 }
 
 // ---------- Делегирование событий ----------
@@ -139,7 +139,8 @@ setInterval(() => {
 
 registerRouteCallbacks({
   onRedrawMap: drawRouteOnMapAndList,
-  onClearOverlays: clearRouteOverlays
+  onClearOverlays: clearRouteOverlays,
+  onOrdersChanged: renderOrdersList
 });
 
 registerGpsCallbacks({

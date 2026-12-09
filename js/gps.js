@@ -1,5 +1,5 @@
 import {
-  state, sbRest, haptic, getEffectiveRadiusKm, isDriverOnline, canBroadcastLocation
+  state, sbRest, haptic, getEffectiveRadiusKm, isDriverOnline, canBroadcastLocation, showToast
 } from './state.js';
 import { esc, formatTime, isValidLatLng } from './utils.js';
 import { hydrateSharedRouteFromDrivers, getOwnRoutePayload } from './route.js';
@@ -147,6 +147,16 @@ export async function saveAndApplyDriverRadius(radiusKm) {
   haptic('select');
 }
 
+/** Индикатор GPS в шапке: зелёная точка и время последней отметки, красная — ошибка. */
+function setGpsChip(mode, text) {
+  const chip = document.getElementById('gps-chip');
+  const label = document.getElementById('gps-chip-text');
+  if (!chip || !label) return;
+  chip.classList.toggle('live', mode === 'live');
+  chip.classList.toggle('error', mode === 'error');
+  label.textContent = text;
+}
+
 async function writeLocationToSupabase(lat, lng, speedMs = 0, reasonLabel = '') {
   if (!state.currentUser || !canBroadcastLocation()) return;
   const statusEl = document.getElementById('gps-status-text');
@@ -185,11 +195,12 @@ async function writeLocationToSupabase(lat, lng, speedMs = 0, reasonLabel = '') 
     driversMapCallback?.();
     renderAdminLiveMonitor();
 
-    if (statusEl) {
-      const time = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
-      statusEl.textContent = `Точка обновлена в ${time}${reasonLabel ? ` (${reasonLabel})` : ''}`;
-    }
+    const time = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+    setGpsChip('live', time);
+    if (statusEl) statusEl.textContent = `Позиция обновлена в ${time}${reasonLabel ? ` (${reasonLabel})` : ''}`;
+    if (reasonLabel === 'вручную') showToast('📍 Позиция обновлена');
   } catch (err) {
+    setGpsChip('error', 'GPS');
     if (statusEl) statusEl.textContent = `Ошибка записи точки: ${err.message}`;
   }
 }
@@ -218,13 +229,17 @@ export async function pingDriverLocation(reasonLabel = '', fallbackCoords = null
     async () => {
       if (hasFallback) {
         await writeLocationToSupabase(fallbackCoords.lat, fallbackCoords.lng, 0, reasonLabel || 'точка');
-      } else if (statusEl) {
+      } else {
         const prevTime = state.lastSentTimestamp
           ? new Date(state.lastSentTimestamp).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
           : null;
-        statusEl.textContent = prevTime
-          ? `GPS не ответил • актуально на ${prevTime}`
-          : 'Не удалось получить GPS (проверь разрешение)';
+        setGpsChip('error', prevTime || 'GPS');
+        if (statusEl) {
+          statusEl.textContent = prevTime
+            ? `GPS не ответил • актуально на ${prevTime}`
+            : 'Не удалось получить GPS (проверь разрешение)';
+        }
+        if (reasonLabel === 'вручную') showToast('GPS не ответил — проверь разрешение на геолокацию');
       }
     },
     { enableHighAccuracy: true, maximumAge: 15000, timeout: 6000 }
@@ -236,18 +251,18 @@ export function renderAdminLiveMonitor() {
   if (!el) return;
   const online = state.driverLocations.filter(isDriverOnline);
   if (online.length === 0) {
-    el.innerHTML = '<div style="font-size:12px; color:#6b7280;">Сейчас нет водителей онлайн (отметка моложе 30 минут).</div>';
+    el.innerHTML = '<div class="small muted">Сейчас никого нет онлайн (отметка моложе 30 минут).</div>';
     return;
   }
-  el.innerHTML = online.map(d => {
+  el.innerHTML = online.map((d, i) => {
     const rad = d.nearby_radius_km || state.nearbyRadiusKm;
     return `
-      <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 0; border-bottom:1px solid rgba(128,128,128,0.12);">
-        <div>
-          <div style="font-weight:600; font-size:13px;">🚚 ${esc(d.driver_name)}</div>
-          <div style="font-size:11px; color:#059669;">Отметка в ${esc(formatTime(d.updated_at))} • Радиус ${esc(rad)} км</div>
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding:8px 0; ${i ? 'border-top:1px solid var(--line);' : ''}">
+        <div style="min-width:0;">
+          <div style="font-weight:600;">🚚 ${esc(d.driver_name)}</div>
+          <div class="small" style="color:var(--green);">● ${esc(formatTime(d.updated_at))} · радиус ${esc(rad)} км</div>
         </div>
-        <button type="button" class="wh-btn wh-btn-map" data-act="focus" data-lat="${esc(d.lat)}" data-lng="${esc(d.lng)}">📍 На карте</button>
+        <button type="button" class="wh-btn wh-btn-nav" data-act="focus" data-lat="${esc(d.lat)}" data-lng="${esc(d.lng)}">📍 На карте</button>
       </div>`;
   }).join('');
 }
