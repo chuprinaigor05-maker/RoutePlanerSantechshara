@@ -8,6 +8,7 @@ import {
   isOwnRoute, buildOptimalRoute, renderRouteUI, recordOrderVisitOutsideRoute
 } from './route.js';
 import { notify } from './notify.js';
+import { clearOrderPhoneHistory } from './ui-history.js';
 
 // Выбирать менеджера задачи может только администратор
 const canPickManager = () => state.currentUser?.role === 'admin' || state.currentUser?.is_admin === true;
@@ -15,6 +16,7 @@ const canPickManager = () => state.currentUser?.role === 'admin' || state.curren
 export function setTaskMode(mode) {
   state.currentTaskMode = mode;
   const isPickup = mode === 'pickup';
+  if (isPickup) clearOrderPhoneHistory();
 
   const delBtn = document.getElementById('mode-delivery-btn');
   const pickBtn = document.getElementById('mode-pickup-btn');
@@ -224,6 +226,7 @@ export async function addOrder() {
 
     document.getElementById('ord-address').value = '';
     document.getElementById('ord-phone').value = '';
+    clearOrderPhoneHistory();
     document.getElementById('ord-note').value = '';
     document.getElementById('ord-lat').value = '';
     document.getElementById('ord-lng').value = '';

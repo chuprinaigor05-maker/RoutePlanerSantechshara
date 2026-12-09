@@ -32,6 +32,9 @@ import {
   loadUsersList, addUserManually, changeUserRole,
   loadRequisites, addRequisite, deleteRequisite
 } from './ui-admin.js';
+import {
+  loadHistory, openClientCard, openWarehouseCard, applyHistoryAddress
+} from './ui-history.js';
 
 async function refreshAllSyncState() {
   await Promise.all([
@@ -43,7 +46,7 @@ async function refreshAllSyncState() {
   ]);
 }
 
-const TAB_TITLES = { orders: 'Маршрут', map: 'Карта', warehouses: 'Склады', admin: 'Админ' };
+const TAB_TITLES = { orders: 'Маршрут', map: 'Карта', warehouses: 'Склады', history: 'История', admin: 'Админ' };
 
 function switchTab(tab) {
   if (state.pickTarget && tab !== 'map') resetPickState();
@@ -62,6 +65,7 @@ function switchTab(tab) {
       }, 120);
     }
   }
+  if (tab === 'history') loadHistory(); // архив грузим только по требованию
   refreshAllSyncState().catch(err => console.warn('Синхронизация не удалась:', err));
 }
 
@@ -102,7 +106,10 @@ const ACTIONS = {
   toggleWh: (ds) => toggleOrderWarehouse(Number(ds.id)),
   pickGeo: (ds) => selectGeoCandidate(toNumber(ds.lat), toNumber(ds.lng), ds.label || ''),
   pickPlace: (ds) => pickKyivPrediction(ds.placeId, ds.label || ''),
-  orderFromWh: (ds) => createOrderFromEnRouteWarehouse(Number(ds.id))
+  orderFromWh: (ds) => createOrderFromEnRouteWarehouse(Number(ds.id)),
+  openClient: (ds) => openClientCard(ds.phone),
+  openWhHistory: (ds) => openWarehouseCard(ds.id, ds.name),
+  histUseAddr: (ds) => applyHistoryAddress(ds.idx)
 };
 
 const CHANGE_ACTIONS = {

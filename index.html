@@ -6,7 +6,7 @@
   <title>Доставки</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <script>window.initGoogleMap = window.initGoogleMap || function() {};</script>
-  <link rel="stylesheet" href="./css/style.css?v=351">
+  <link rel="stylesheet" href="./css/style.css?v=352">
 </head>
 <body>
 
@@ -152,6 +152,31 @@
     </div>
   </div>
 
+  <!-- ЭКРАН: ИСТОРИЯ -->
+  <div class="screen" id="screen-history">
+    <div class="scroll-area" id="history-scroll">
+      <div class="segmented">
+        <button type="button" id="hist-mode-clients" class="on" onclick="window.setHistoryMode('clients')">👤 Клиенты</button>
+        <button type="button" id="hist-mode-warehouses" onclick="window.setHistoryMode('warehouses')">🏭 Склады</button>
+      </div>
+      <div class="search-box">
+        <input type="search" id="hist-search" autocomplete="off" placeholder="🔍 Телефон или адрес" oninput="window.onHistorySearch(this.value)">
+      </div>
+      <div id="history-list"></div>
+    </div>
+  </div>
+
+  <!-- ШТОРКА: КАРТОЧКА ИСТОРИИ (клиент или склад) -->
+  <div id="history-sheet" class="sheet-backdrop" onclick="if(event.target===this) window.closeHistoryCard()">
+    <div class="sheet">
+      <div class="sheet-head">
+        <div class="sheet-title" id="history-sheet-title">История</div>
+        <button type="button" class="icon-btn" onclick="window.closeHistoryCard()" aria-label="Закрыть">✕</button>
+      </div>
+      <div id="history-sheet-body"></div>
+    </div>
+  </div>
+
   <!-- ЭКРАН 4: АДМИН -->
   <div class="screen" id="screen-admin">
     <div class="scroll-area">
@@ -211,6 +236,13 @@
         <button type="button" id="mode-pickup-btn" onclick="window.setTaskMode('pickup')">🏭 Забор со склада</button>
       </div>
 
+      <!-- Сначала телефон: если клиент уже заказывал, адрес подставится из истории -->
+      <div class="input-group" id="client-phone-group">
+        <label>Телефон клиента</label>
+        <input type="tel" id="ord-phone" placeholder="067 123 45 67" oninput="window.onOrderPhoneInput(this.value)">
+        <div id="ord-phone-history"></div>
+      </div>
+
       <div class="input-group" id="client-address-group">
         <label>Адрес клиента</label>
         <div class="coords-row">
@@ -222,11 +254,6 @@
         <div class="hint-text" id="ord-coords-status">Начни вводить улицу — появятся подсказки</div>
         <input type="hidden" id="ord-lat" value="">
         <input type="hidden" id="ord-lng" value="">
-      </div>
-
-      <div class="input-group" id="client-phone-group">
-        <label>Телефон клиента</label>
-        <input type="tel" id="ord-phone" placeholder="067 123 45 67">
       </div>
 
       <div class="input-group">
@@ -363,6 +390,9 @@
     <button type="button" class="tab-btn" id="tab-warehouses" onclick="window.switchTab('warehouses')">
       <span class="tab-icon">🏭</span><span>Склады<span id="wh-count-tab" class="hidden">0</span></span>
     </button>
+    <button type="button" class="tab-btn" id="tab-history" onclick="window.switchTab('history')">
+      <span class="tab-icon">📊</span><span>История</span>
+    </button>
     <button type="button" class="tab-btn" id="tab-admin" style="display:none;" onclick="window.switchTab('admin')">
       <span class="tab-icon">👑</span><span>Админ</span>
     </button>
@@ -395,18 +425,19 @@
   <script type="importmap">
   {
     "imports": {
-      "./js/app.js": "./js/app.js?v=351",
-      "./js/config.js": "./js/config.js?v=351",
-      "./js/geo.js": "./js/geo.js?v=351",
-      "./js/gps.js": "./js/gps.js?v=351",
-      "./js/notify.js": "./js/notify.js?v=351",
-      "./js/route.js": "./js/route.js?v=351",
-      "./js/state.js": "./js/state.js?v=351",
-      "./js/ui-admin.js": "./js/ui-admin.js?v=351",
-      "./js/ui-map.js": "./js/ui-map.js?v=351",
-      "./js/ui-orders.js": "./js/ui-orders.js?v=351",
-      "./js/ui-warehouses.js": "./js/ui-warehouses.js?v=351",
-      "./js/utils.js": "./js/utils.js?v=351"
+      "./js/app.js": "./js/app.js?v=352",
+      "./js/config.js": "./js/config.js?v=352",
+      "./js/geo.js": "./js/geo.js?v=352",
+      "./js/gps.js": "./js/gps.js?v=352",
+      "./js/notify.js": "./js/notify.js?v=352",
+      "./js/route.js": "./js/route.js?v=352",
+      "./js/state.js": "./js/state.js?v=352",
+      "./js/ui-admin.js": "./js/ui-admin.js?v=352",
+      "./js/ui-history.js": "./js/ui-history.js?v=352",
+      "./js/ui-map.js": "./js/ui-map.js?v=352",
+      "./js/ui-orders.js": "./js/ui-orders.js?v=352",
+      "./js/ui-warehouses.js": "./js/ui-warehouses.js?v=352",
+      "./js/utils.js": "./js/utils.js?v=352"
     }
   }
   </script>
