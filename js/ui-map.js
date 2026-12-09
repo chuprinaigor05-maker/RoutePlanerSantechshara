@@ -385,7 +385,7 @@ export function toggleTraffic() {
   if (!state.gmap || !state.trafficLayer) return;
   state.isTrafficOn = !state.isTrafficOn;
   state.trafficLayer.setMap(state.isTrafficOn ? state.gmap : null);
-  document.getElementById('traffic-btn').classList.toggle('active', state.isTrafficOn);
+  document.getElementById('traffic-btn')?.classList.toggle('active', state.isTrafficOn);
 }
 
 export function toggleMapType() {

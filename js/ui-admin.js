@@ -1,6 +1,6 @@
 import { state, sbRest, haptic, canManageWarehouses } from './state.js';
 import { esc, toNumber } from './utils.js';
-import { populateOrderManagerSelect } from './ui-orders.js';
+import { populateOrderManagerSelect, renderOrdersList } from './ui-orders.js';
 
 const ROLE_OPTIONS = [
   ['admin', '👑 Админ'],
@@ -14,6 +14,8 @@ export async function loadUsersList() {
   const users = await sbRest('app_users?select=*&order=created_at.asc');
   state.appUsers = users || [];
   populateOrderManagerSelect();
+  // Заказы могли отрисоваться раньше списка сотрудников — тогда без имён менеджеров.
+  if (state.ordersLoaded) renderOrdersList();
 
   const listEl = document.getElementById('admin-users-list');
   if (!listEl) return;

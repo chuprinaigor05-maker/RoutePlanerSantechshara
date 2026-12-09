@@ -6,7 +6,7 @@
   <title>Маршрутизатор доставок v3.2</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <script>window.initGoogleMap = window.initGoogleMap || function() {};</script>
-  <link rel="stylesheet" href="./css/style.css">
+  <link rel="stylesheet" href="./css/style.css?v=346">
 </head>
 <body>
 
@@ -101,6 +101,22 @@
           <div class="wh-selector-grid" id="ord-wh-chips"></div>
         </div>
 
+        <!-- Отправка Новой почтой: показывается только в режиме «Забор со склада» -->
+        <div class="input-group" id="np-send-group" style="display:none;">
+          <label style="display:flex; align-items:center; gap:8px;"><input type="checkbox" id="ord-np-send" style="width:auto;" onchange="window.toggleNpSizeGroup()"> 📮 Для отправки Новой почтой</label>
+          <div id="np-size-group" style="display:none; margin-top:6px;">
+            <label>Размер посылки</label>
+            <select id="ord-np-size">
+              <option value="small">📦 Мелкий</option>
+              <option value="large">🛋️ Крупногабарит</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="input-group">
+          <label style="display:flex; align-items:center; gap:8px;"><input type="checkbox" id="ord-urgent" style="width:auto;"> 🔥 Срочно (уведомить водителя)</label>
+        </div>
+
         <button type="button" class="btn btn-primary" id="add-order-submit-btn" onclick="window.addOrder()">Добавить заказ в базу</button>
 
         </div>
@@ -151,6 +167,7 @@
 
     <div class="map-top-controls" id="map-controls">
       <button type="button" class="map-pill-btn" id="auto-loc-map-btn" onclick="window.toggleAutoLocation()" style="display:none;">🔄 Авто</button>
+      <button type="button" class="map-pill-btn" id="traffic-btn" onclick="window.toggleTraffic()">🚦 Пробки</button>
       <button type="button" class="map-pill-btn" id="maptype-btn" onclick="window.toggleMapType()">🛰️ Спутник</button>
     </div>
 
@@ -348,7 +365,29 @@
       document.getElementById('order-form-arrow').textContent = '▲';
     };
   </script>
-  <script type="module" src="./js/app.js?v=345"></script>
+  <!--
+    Версия для сброса кэша Telegram WebView. При КАЖДОМ деплое меняй v=... во ВСЕХ строках ниже
+    (и в style.css в <head>): import map подставляет версию во все внутренние импорты модулей.
+  -->
+  <script type="importmap">
+  {
+    "imports": {
+      "./js/app.js": "./js/app.js?v=346",
+      "./js/config.js": "./js/config.js?v=346",
+      "./js/geo.js": "./js/geo.js?v=346",
+      "./js/gps.js": "./js/gps.js?v=346",
+      "./js/notify.js": "./js/notify.js?v=346",
+      "./js/route.js": "./js/route.js?v=346",
+      "./js/state.js": "./js/state.js?v=346",
+      "./js/ui-admin.js": "./js/ui-admin.js?v=346",
+      "./js/ui-map.js": "./js/ui-map.js?v=346",
+      "./js/ui-orders.js": "./js/ui-orders.js?v=346",
+      "./js/ui-warehouses.js": "./js/ui-warehouses.js?v=346",
+      "./js/utils.js": "./js/utils.js?v=346"
+    }
+  }
+  </script>
+  <script type="module">import './js/app.js';</script>
   <script async defer src="https://maps.googleapis.com/maps/api/js?key=AIzaSyDD7_sEBPN1Lc3m6uGGIecmgvWyT-Io4fg&language=ru&region=UA&callback=initGoogleMap"></script>
 </body>
 </html>

@@ -487,6 +487,15 @@ export async function buildOptimalRoute() {
   }
 
   const pins = getRoutePins();
+  // Склады, которые водитель уже отметил «Выполнено» в своём сегодняшнем маршруте.
+  // При пересчёте посреди дня на них не нужно ехать второй раз.
+  const visitedWhIds = new Set(
+    (isOwnRoute() && state.activeRouteDate === getToday())
+      ? state.builtRouteSteps
+          .filter(s => s.type === 'warehouse' && s.done)
+          .map(s => Number(s.warehouseId))
+      : []
+  );
   const btn = document.getElementById('build-btn');
   btn.disabled = true;
   btn.textContent = '⏳ Считаю маршрут...';
@@ -527,6 +536,7 @@ export async function buildOptimalRoute() {
 
     // Узлы маршрута: один склад = одна точка, один клиент = одна точка
     const nodes = [];
+    const visitedSteps = []; // уже пройденные склады: идут в начало маршрута отмеченными
 
     [...requiredWhIds].forEach(id => {
       const wh = knownWh.get(id);
@@ -536,7 +546,8 @@ export async function buildOptimalRoute() {
         ? linkedPickupTasks[0].id
         : null;
 
-      nodes.push({
+      const visited = visitedWhIds.has(id);
+      (visited ? visitedSteps : nodes).push({
         type: 'warehouse',
         warehouseId: id,
         orderId: singlePickupOrderId,
@@ -549,7 +560,7 @@ export async function buildOptimalRoute() {
         managerName: '',
         lat: wh.lat,
         lng: wh.lng,
-        done: false
+        done: visited
       });
     });
 
@@ -567,15 +578,27 @@ export async function buildOptimalRoute() {
         lat: ord.lat,
         lng: ord.lng,
         done: false,
-        requiredWhIds: usableWhIds(ord)
+        // Товар с уже пройденных складов в машине — клиента можно ставить в любое место.
+        requiredWhIds: usableWhIds(ord).filter(id => !visitedWhIds.has(id))
       });
     });
 
-    const steps = planStepOrder(nodes, startPos, endPoint, pins);
-    if (steps.length !== nodes.length) {
+    // Закрепления считались по всему маршруту; пройденные склады стоят в начале,
+    // поэтому места остальных точек сдвигаем на их количество.
+    const shift = visitedSteps.length;
+    const planPins = pins
+      .filter(p => !visitedSteps.some(v => stepKey(v) === p.key))
+      .map(p => ({ ...p, pos: Math.max(1, p.pos - shift) }));
+
+    const planned = planStepOrder(nodes, startPos, endPoint, planPins);
+    if (planned.length !== nodes.length) {
       throw new Error('не удалось упорядочить точки');
     }
-    steps.forEach(s => { delete s.requiredWhIds; });
+    planned.forEach(s => {
+      delete s.requiredWhIds;
+      if (s.pinned) s.pinPos += shift;
+    });
+    const steps = [...visitedSteps, ...planned];
 
     if (endPoint) {
       steps.push({

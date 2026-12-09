@@ -1,7 +1,7 @@
 import { state, sbRest, haptic, canManageWarehouses } from './state.js';
 import { esc, toNumber, isValidLatLng, normalizeUaPhone } from './utils.js';
 import { renderWarehousesOnMap } from './ui-map.js';
-import { renderOrderWarehouseChips } from './ui-orders.js';
+import { renderOrderWarehouseChips, renderOrdersList } from './ui-orders.js';
 import { CONFIG } from './config.js';
 
 export function populateStartSelect() {
@@ -25,6 +25,8 @@ export async function loadWarehouses() {
   renderWarehousesOnMap();
   renderOrderWarehouseChips();
   populateStartSelect();
+  // Заказы могли отрисоваться раньше складов — тогда в карточках нет названий складов.
+  if (state.ordersLoaded) renderOrdersList();
 }
 
 export function renderWarehousesList() {
