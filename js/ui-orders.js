@@ -5,7 +5,7 @@ import {
 import { esc, normalizeUaPhone, toNumber, isValidLatLng } from './utils.js';
 import {
   pruneRouteToOrders, commitRouteChange, clearAllRoutes, syncStepsWithOrder,
-  isOwnRoute, buildOptimalRoute, renderRouteUI
+  isOwnRoute, buildOptimalRoute, renderRouteUI, recordOrderVisitOutsideRoute
 } from './route.js';
 import { notify } from './notify.js';
 
@@ -134,7 +134,8 @@ export function toggleOrderWarehouse(whId) {
 }
 
 export async function loadOrders() {
-  const data = await sbRest('orders?select=*&order=created_at.asc');
+  // Только активные задачи: архив (история) не грузим каждые 20 секунд — бережём трафик.
+  const data = await sbRest('orders?select=*&archived_at=is.null&order=created_at.asc');
   state.orders = data || [];
   state.ordersLoaded = true;
   // Если в маршруте остались задачи, которых уже нет (удалены на другом устройстве) — убираем их.
@@ -559,28 +560,44 @@ export async function toggleOrderDelivered(orderId, markDelivered) {
     return;
   }
   try {
+    const deliveredAt = markDelivered ? new Date().toISOString() : null;
     await sbRest(`orders?id=eq.${Number(orderId)}`, {
       method: 'PATCH',
-      body: JSON.stringify({ status: markDelivered ? 'delivered' : 'new' })
+      body: JSON.stringify({ status: markDelivered ? 'delivered' : 'new', delivered_at: deliveredAt })
     });
     const target = state.orders.find(o => Number(o.id) === Number(orderId));
-    if (target) target.status = markDelivered ? 'delivered' : 'new';
+    if (target) {
+      target.status = markDelivered ? 'delivered' : 'new';
+      target.delivered_at = deliveredAt;
+    }
     renderOrdersList();
     haptic('light');
-    await syncStepsWithOrder(orderId, markDelivered).catch(e => console.warn('route sync:', e));
+    // В маршруте визит пишет точка маршрута; задача вне маршрута — пишем визит здесь.
+    const inRoute = await syncStepsWithOrder(orderId, markDelivered).catch(e => { console.warn('route sync:', e); return false; });
+    if (!inRoute) await recordOrderVisitOutsideRoute(target, markDelivered);
   } catch (err) {
     alert('Ошибка обновления статуса: ' + err.message);
   }
 }
 
 export async function deleteOrder(orderId) {
-  if (!confirm('Удалить эту задачу?')) return;
+  const order = state.orders.find(o => Number(o.id) === Number(orderId));
+  const isDone = order?.status === 'delivered';
+  // Выполненная задача — это уже история: убираем в архив. Невыполненная — обычно ошибка, удаляем насовсем.
+  if (!confirm(isDone ? 'Убрать задачу из списка? Она сохранится в истории.' : 'Удалить эту задачу?')) return;
   try {
-    await sbRest(`orders?id=eq.${Number(orderId)}`, { method: 'DELETE' });
+    if (isDone) {
+      await sbRest(`orders?id=eq.${Number(orderId)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ archived_at: new Date().toISOString() })
+      });
+    } else {
+      await sbRest(`orders?id=eq.${Number(orderId)}`, { method: 'DELETE' });
+    }
     state.orders = state.orders.filter(o => Number(o.id) !== Number(orderId));
     renderOrdersList();
     if (pruneRouteToOrders()) await commitRouteChange();
-    showToast('Задача удалена');
+    showToast(isDone ? 'Задача убрана в историю' : 'Задача удалена');
     haptic('medium');
   } catch (err) {
     alert('Ошибка удаления задачи: ' + err.message);
@@ -589,9 +606,13 @@ export async function deleteOrder(orderId) {
 
 export async function clearAllOrders() {
   if (!canManageRoute()) return;
-  if (!confirm('Удалить все задачи на сегодня и сбросить маршрут у всех водителей?')) return;
+  if (!confirm('Убрать все задачи из списка и сбросить маршрут у всех водителей? Задачи сохранятся в истории.')) return;
   try {
-    await sbRest('orders?id=gt.0', { method: 'DELETE' });
+    // Не удаляем, а убираем в архив — из него строится история клиентов.
+    await sbRest('orders?archived_at=is.null', {
+      method: 'PATCH',
+      body: JSON.stringify({ archived_at: new Date().toISOString() })
+    });
     state.orders = [];
     await clearAllRoutes();
     renderOrdersList();

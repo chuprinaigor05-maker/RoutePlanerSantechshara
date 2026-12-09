@@ -975,6 +975,99 @@ export function stepTimingText(idx) {
   return `⏱ ${fmtDuration(t.total)} ${t.isFirst ? 'с начала маршрута' : 'с прошлой точки'}`;
 }
 
+// ── История: запись визита в point_visits ────────────────────────────────────
+
+function visitKind(st) {
+  if (st.type === 'warehouse') return 'warehouse';
+  if (st.type === 'np_drop') return 'np';
+  return 'client';
+}
+
+/** Пишет визит выполненной точки. Ошибка не мешает работе — история просто не пополнится. */
+async function recordVisit(idx) {
+  const st = state.builtRouteSteps[idx];
+  if (!st || st.type === 'finish' || !st.doneAt) return;
+  const t = stepTiming(idx);
+  const whId = st.type === 'warehouse' ? st.warehouseId : (st.type === 'np_drop' ? st.npBranchId : null);
+  const wh = whId != null ? state.warehouses.find(w => Number(w.id) === Number(whId)) : null;
+  const firstOrder = st.type === 'client'
+    ? state.orders.find(o => Number(o.id) === Number(st.orderId))
+    : null;
+  const arrived = t && t.drive !== null ? st.arrivedAt : null;
+  const row = {
+    visit_date: getToday(),
+    driver_id: myId(),
+    kind: visitKind(st),
+    warehouse_id: whId != null ? Number(whId) : null,
+    warehouse_name: wh?.name || (whId != null ? st.title : null),
+    order_ids: orderIdsForStep(st),
+    client_phone: st.type === 'client' ? (normalizeUaPhone(st.phone) || null) : null,
+    address: st.type === 'client' ? (st.rawAddress || firstOrder?.address || null) : null,
+    arrived_at: arrived ? new Date(arrived).toISOString() : null,
+    done_at: new Date(st.doneAt).toISOString(),
+    drive_min: t && t.drive !== null ? Math.round(t.drive / 60000) : null,
+    onsite_min: t && t.onsite !== null ? Math.round(t.onsite / 60000) : null,
+    total_min: t ? Math.round(t.total / 60000) : null,
+    arrival_source: arrived ? (st.arrivalSource || null) : null
+  };
+  try {
+    const res = await sbRest('point_visits', {
+      method: 'POST',
+      headers: { 'Prefer': 'return=representation' },
+      body: JSON.stringify([row])
+    });
+    if (res && res[0]?.id) st.visitId = res[0].id;
+  } catch (e) {
+    console.warn('История: визит не записан', e);
+  }
+}
+
+/**
+ * Задачу отметили в списке, а в маршруте её нет — пишем визит без времени приезда.
+ * Сняли отметку — убираем сегодняшний визит этой задачи.
+ */
+export async function recordOrderVisitOutsideRoute(order, delivered) {
+  if (!order || !canManageRoute()) return;
+  const id = Number(order.id);
+  try {
+    if (!delivered) {
+      await sbRest(`point_visits?visit_date=eq.${getToday()}&arrived_at=is.null&order_ids=cs.{${id}}`, { method: 'DELETE' });
+      return;
+    }
+    const pickup = isPickupOnlyTask(order);
+    const whId = pickup ? Number((order.warehouse_ids || [])[0]) || null : null;
+    const wh = whId ? state.warehouses.find(w => Number(w.id) === whId) : null;
+    await sbRest('point_visits', {
+      method: 'POST',
+      headers: { 'Prefer': 'return=minimal' },
+      body: JSON.stringify([{
+        visit_date: getToday(),
+        driver_id: myId(),
+        kind: pickup ? 'warehouse' : 'client',
+        warehouse_id: whId,
+        warehouse_name: wh?.name || null,
+        order_ids: [id],
+        client_phone: pickup ? null : (normalizeUaPhone(order.client_phone) || null),
+        address: pickup ? null : (order.address || null),
+        done_at: new Date().toISOString()
+      }])
+    });
+  } catch (e) {
+    console.warn('История: визит не записан', e);
+  }
+}
+
+/** Отметку сняли — убираем визит из истории, чтобы не было ложных записей. */
+async function removeVisit(st) {
+  if (!st?.visitId) return;
+  try {
+    await sbRest(`point_visits?id=eq.${Number(st.visitId)}`, { method: 'DELETE' });
+  } catch (e) {
+    console.warn('История: визит не удалён', e);
+  }
+  delete st.visitId;
+}
+
 function timeLabel(ms) {
   return new Date(ms).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
 }
@@ -984,6 +1077,7 @@ async function setArrived(idx, auto) {
   const st = state.builtRouteSteps[idx];
   if (!st || st.done || st.arrivedAt) return;
   st.arrivedAt = Date.now();
+  st.arrivalSource = auto ? 'gps' : 'button';
   haptic(auto ? 'light' : 'select');
   showToast(auto ? `📍 Вы на месте — приезд отмечен в ${timeLabel(st.arrivedAt)}` : '📍 Приезд отмечен');
   try {
@@ -1048,7 +1142,10 @@ export async function toggleStepDone(idx) {
     if (closeIds.length) {
       await sbRest(`orders?id=in.(${closeIds.join(',')})`, {
         method: 'PATCH',
-        body: JSON.stringify({ status: next ? 'delivered' : 'new' })
+        body: JSON.stringify({
+          status: next ? 'delivered' : 'new',
+          delivered_at: next ? new Date().toISOString() : null
+        })
       });
       state.orders
         .filter(o => closeIds.includes(Number(o.id)))
@@ -1058,7 +1155,9 @@ export async function toggleStepDone(idx) {
     st.done = next;
     if (next) {
       st.doneAt = Date.now();
+      if (st.type !== 'finish') await recordVisit(idx); // id визита сохраняется в маршруте
     } else {
+      await removeVisit(st);
       delete st.doneAt;
       delete st.arrivedAt;
     }
@@ -1080,27 +1179,33 @@ export async function toggleStepDone(idx) {
  * чтобы список и маршрут не расходились.
  */
 export async function syncStepsWithOrder(orderId, delivered) {
-  if (!isOwnRoute()) return;
+  if (!isOwnRoute()) return false;
   const id = Number(orderId);
   let changed = false;
-  state.builtRouteSteps.forEach(st => {
+  let inRoute = false;
+  const steps = state.builtRouteSteps;
+  for (let idx = 0; idx < steps.length; idx++) {
+    const st = steps[idx];
     const ids = stepCloseIds(st);
-    if (!ids.includes(id)) return;
+    if (!ids.includes(id)) continue;
+    inRoute = true;
     // Шаг с несколькими задачами выполнен, только когда закрыты все.
     const allDone = ids.every(x => state.orders.find(o => Number(o.id) === x)?.status === 'delivered');
     const next = delivered ? allDone : false;
-    if (Boolean(st.done) !== next) {
-      st.done = next;
-      if (next) {
-        st.doneAt = Date.now();
-      } else {
-        delete st.doneAt;
-        delete st.arrivedAt;
-      }
-      changed = true;
+    if (Boolean(st.done) === next) continue;
+    st.done = next;
+    if (next) {
+      st.doneAt = Date.now();
+      await recordVisit(idx);
+    } else {
+      await removeVisit(st);
+      delete st.doneAt;
+      delete st.arrivedAt;
     }
-  });
+    changed = true;
+  }
   if (changed) await commitRouteChange();
+  return inRoute;
 }
 
 /** Завершает свой маршрут: убирает его в базе и на экране. Задачи остаются в списке. */
