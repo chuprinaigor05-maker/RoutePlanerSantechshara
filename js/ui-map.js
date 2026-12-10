@@ -1,4 +1,4 @@
-import { state, haptic, getEffectiveRadiusKm, isDriverOnline } from './state.js';
+import { state, haptic, getEffectiveRadiusKm, isDriverOnline, showToast } from './state.js';
 import { esc, toNumber, formatTime, haversineDist, normalizeUaPhone, isValidLatLng } from './utils.js';
 import { renderRouteUI, findEnRouteWarehouses, isOwnRoute, syncRouteToCloud, forecastForStep } from './route.js';
 import { etaText, clockLabel } from './eta.js';
@@ -33,6 +33,97 @@ export function resetPickState() {
   document.getElementById('pick-banner')?.classList.remove('active');
   const controls = document.getElementById('map-controls');
   if (controls) controls.style.display = 'flex';
+}
+
+// ── Вид карты при открытии и кнопка «Моё местоположение» ─────────────────────
+// Карта создаётся при запуске, когда её экран ещё скрыт. Подгонка масштаба на скрытой карте
+// даёт почти минимальный зум («вся Украина»), поэтому подгоняем при первом показе.
+
+let mapShownOnce = false;
+let pendingRouteFit = false;
+let lastRouteBounds = null;
+let meMarker = null;
+let meAccuracy = null;
+
+function mapIsVisible() {
+  const el = document.getElementById('map');
+  return Boolean(el && el.offsetWidth > 0 && el.offsetHeight > 0);
+}
+
+/** Своя позиция: GPS телефона, а если не ответил — последняя отправленная точка (не старше 30 минут). */
+function getMyPosition() {
+  const fallback = () => {
+    const me = state.driverLocations.find(d => Number(d.driver_id) === Number(state.currentUser?.telegram_id));
+    const fresh = me && Date.now() - new Date(me.updated_at).getTime() < 30 * 60000;
+    return fresh && isValidLatLng(Number(me.lat), Number(me.lng))
+      ? { lat: Number(me.lat), lng: Number(me.lng), acc: null }
+      : null;
+  };
+  if (!navigator.geolocation) return Promise.resolve(fallback());
+  return new Promise(resolve => {
+    navigator.geolocation.getCurrentPosition(
+      pos => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude, acc: pos.coords.accuracy }),
+      () => resolve(fallback()),
+      { enableHighAccuracy: true, maximumAge: 20000, timeout: 8000 }
+    );
+  });
+}
+
+function showMeOnMap(p) {
+  const pos = { lat: p.lat, lng: p.lng };
+  if (!meMarker) {
+    meMarker = new google.maps.Marker({
+      map: state.gmap,
+      clickable: false,
+      zIndex: 1000,
+      icon: { path: google.maps.SymbolPath.CIRCLE, scale: 8, fillColor: '#2563eb', fillOpacity: 1, strokeColor: '#ffffff', strokeWeight: 3 }
+    });
+    meAccuracy = new google.maps.Circle({
+      map: state.gmap, clickable: false,
+      strokeColor: '#2563eb', strokeOpacity: 0.3, strokeWeight: 1, fillColor: '#2563eb', fillOpacity: 0.1
+    });
+  }
+  meMarker.setPosition(pos);
+  const acc = Number(p.acc);
+  meAccuracy.setCenter(pos);
+  meAccuracy.setRadius(Number.isFinite(acc) && acc < 1500 ? acc : 0);
+}
+
+/** Кнопка ◎: центрирует карту на мне. silent — без сообщений (автоматически при первом открытии). */
+export async function centerMapOnMe({ silent = false } = {}) {
+  if (!state.gmap) return false;
+  const btn = document.getElementById('map-locate-btn');
+  btn?.classList.add('busy');
+  const p = await getMyPosition();
+  btn?.classList.remove('busy');
+  if (!p) {
+    if (!silent) showToast('Не удалось определить местоположение — проверь доступ к геолокации');
+    return false;
+  }
+  showMeOnMap(p);
+  state.gmap.panTo({ lat: p.lat, lng: p.lng });
+  if ((state.gmap.getZoom() || 0) < 15) state.gmap.setZoom(15);
+  if (!silent) haptic('select');
+  return true;
+}
+
+/** Вызывается, когда экран карты стал видимым. */
+export function onMapShown() {
+  if (!state.gmap || !mapIsVisible()) return;
+  const center = state.gmap.getCenter();
+  google.maps.event.trigger(state.gmap, 'resize');
+  if (center) state.gmap.setCenter(center);
+
+  if (pendingRouteFit || (!mapShownOnce && lastRouteBounds && state.builtRouteSteps.length)) {
+    pendingRouteFit = false;
+    mapShownOnce = true;
+    if (lastRouteBounds) state.gmap.fitBounds(lastRouteBounds, 45);
+    return;
+  }
+  if (!mapShownOnce) {
+    mapShownOnce = true;
+    centerMapOnMe({ silent: true }); // маршрута нет — показываем, где я
+  }
 }
 
 export function createGoogleMapInstance() {
@@ -88,6 +179,8 @@ export function createGoogleMapInstance() {
   if (state.activeRouteStart && state.builtRouteSteps.length > 0) {
     drawRouteOnMapAndList(state.activeRouteStart, state.builtRouteSteps, false);
   }
+  // Карту открыли раньше, чем догрузились Google Карты
+  if (mapIsVisible()) setTimeout(onMapShown, 120);
 }
 
 export function renderWarehousesOnMap() {
@@ -473,7 +566,11 @@ export async function drawRouteOnMapAndList(startPos, steps, fitMap = true) {
 
   if (state.gmap) {
     drawRouteLegs(route, valid);
-    if (fitMap) state.gmap.fitBounds(bounds, 45);
+    lastRouteBounds = bounds;
+    if (fitMap) {
+      if (mapIsVisible()) state.gmap.fitBounds(bounds, 45);
+      else pendingRouteFit = true; // подгоним, когда откроют карту
+    }
   }
 
   // Отрезки сохраняем в свой маршрут — по ним сервер считает, когда водитель будет у клиента.

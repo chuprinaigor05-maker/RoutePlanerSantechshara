@@ -552,6 +552,27 @@ input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--accent);
   font-size: 14px;
 }
 .route-summary-bar.active { display: flex; }
+/* Кнопка «Моё местоположение» — справа снизу, над плашкой маршрута, если она есть */
+.map-locate-btn {
+  position: absolute;
+  right: 12px;
+  bottom: 14px;
+  z-index: 900;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  border: none;
+  background: #ffffff;
+  color: #2563eb;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.22);
+  transition: bottom 0.2s;
+}
+.route-summary-bar.active ~ .map-locate-btn { bottom: 96px; }
+.map-locate-btn.busy svg { animation: locate-pulse 0.9s ease-in-out infinite; }
+@keyframes locate-pulse { 50% { opacity: 0.35; } }
 .map-legend { display: flex; gap: 10px; font-size: 12px; color: var(--hint); margin-top: 3px; flex-wrap: wrap; }
 .map-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 4px; vertical-align: 0; }
 .pick-banner {

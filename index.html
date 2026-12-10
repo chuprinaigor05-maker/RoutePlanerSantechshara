@@ -6,7 +6,7 @@
   <title>Доставки</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <script>window.initGoogleMap = window.initGoogleMap || function() {};</script>
-  <link rel="stylesheet" href="./css/style.css?v=356">
+  <link rel="stylesheet" href="./css/style.css?v=357">
 </head>
 <body>
 
@@ -103,6 +103,10 @@
       </div>
       <button type="button" class="wh-btn wh-btn-nav" onclick="window.switchTab('orders')">📋 Список</button>
     </div>
+
+    <button type="button" class="map-locate-btn" id="map-locate-btn" onclick="window.centerMapOnMe()" aria-label="Показать моё местоположение" title="Моё местоположение">
+      <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="currentColor"/><circle cx="12" cy="12" r="7.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 1.5v3M12 19.5v3M1.5 12h3M19.5 12h3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    </button>
   </div>
 
   <!-- ЭКРАН 3: СКЛАДЫ -->
@@ -429,21 +433,21 @@
   <script type="importmap">
   {
     "imports": {
-      "./js/app.js": "./js/app.js?v=356",
-      "./js/auth.js": "./js/auth.js?v=356",
-      "./js/eta.js": "./js/eta.js?v=356",
-      "./js/config.js": "./js/config.js?v=356",
-      "./js/geo.js": "./js/geo.js?v=356",
-      "./js/gps.js": "./js/gps.js?v=356",
-      "./js/notify.js": "./js/notify.js?v=356",
-      "./js/route.js": "./js/route.js?v=356",
-      "./js/state.js": "./js/state.js?v=356",
-      "./js/ui-admin.js": "./js/ui-admin.js?v=356",
-      "./js/ui-history.js": "./js/ui-history.js?v=356",
-      "./js/ui-map.js": "./js/ui-map.js?v=356",
-      "./js/ui-orders.js": "./js/ui-orders.js?v=356",
-      "./js/ui-warehouses.js": "./js/ui-warehouses.js?v=356",
-      "./js/utils.js": "./js/utils.js?v=356"
+      "./js/app.js": "./js/app.js?v=357",
+      "./js/auth.js": "./js/auth.js?v=357",
+      "./js/eta.js": "./js/eta.js?v=357",
+      "./js/config.js": "./js/config.js?v=357",
+      "./js/geo.js": "./js/geo.js?v=357",
+      "./js/gps.js": "./js/gps.js?v=357",
+      "./js/notify.js": "./js/notify.js?v=357",
+      "./js/route.js": "./js/route.js?v=357",
+      "./js/state.js": "./js/state.js?v=357",
+      "./js/ui-admin.js": "./js/ui-admin.js?v=357",
+      "./js/ui-history.js": "./js/ui-history.js?v=357",
+      "./js/ui-map.js": "./js/ui-map.js?v=357",
+      "./js/ui-orders.js": "./js/ui-orders.js?v=357",
+      "./js/ui-warehouses.js": "./js/ui-warehouses.js?v=357",
+      "./js/utils.js": "./js/utils.js?v=357"
     }
   }
   </script>

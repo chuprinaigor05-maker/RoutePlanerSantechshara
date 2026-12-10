@@ -22,7 +22,7 @@ import {
   registerMapCallbacks, createGoogleMapInstance, renderDriversOnMap,
   drawRouteOnMapAndList, clearRouteOverlays, createOrderFromEnRouteWarehouse,
   toggleTraffic, toggleMapType, startPickMode, cancelPickMode, focusPoint,
-  resetPickState, refreshOpenDriverPopup
+  resetPickState, refreshOpenDriverPopup, onMapShown, centerMapOnMe
 } from './ui-map.js';
 import {
   loadWarehouses, renderWarehousesList, saveWarehouse,
@@ -60,12 +60,7 @@ function switchTab(tab) {
   document.getElementById(`tab-${tab}`)?.classList.add('active');
   if (tab === 'map') {
     createGoogleMapInstance();
-    if (state.gmap) {
-      setTimeout(() => {
-        google.maps.event.trigger(state.gmap, 'resize');
-        state.gmap.setCenter(state.gmap.getCenter() || { lat: 50.4501, lng: 30.5234 });
-      }, 120);
-    }
+    if (state.gmap) setTimeout(onMapShown, 120);
   }
   if (tab === 'history') loadHistory(); // архив грузим только по требованию
   refreshAllSyncState().catch(err => console.warn('Синхронизация не удалась:', err));
@@ -171,6 +166,7 @@ registerMapCallbacks({
 
 // Функции, которые вызываются из HTML-разметки index.html
 window.switchTab = switchTab;
+window.centerMapOnMe = () => centerMapOnMe();
 window.initGoogleMap = () => createGoogleMapInstance();
 window.onDriverActionLocation = (reason, fallback) => pingDriverLocation(reason, fallback);
 window.handleSafeAddressInput = handleSafeAddressInput;
