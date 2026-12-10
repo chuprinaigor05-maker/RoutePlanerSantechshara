@@ -4,7 +4,7 @@ import {
   getManagerDisplayName, showToast, isPostponed
 } from './state.js';
 import { esc, toNumber, haversineDist, normalizeUaPhone, isValidLatLng } from './utils.js';
-import { notify } from './notify.js';
+import { notify, sendRouteReport } from './notify.js';
 import { forecastRoute, ensureDwellStats, etaText, clockLabel } from './eta.js';
 
 let mapRedrawCallback = null;
@@ -1168,6 +1168,7 @@ export async function toggleStepDone(idx) {
     haptic('light');
     if (next && st.type !== 'finish') notifyPointDone(idx).catch(e => console.warn('notify:', e));
     if (next) window.onDriverActionLocation?.('шаг выполнен', { lat: st.lat, lng: st.lng });
+    if (next) sendReportIfRouteDone().catch(e => console.warn('Итоги маршрута:', e));
   } catch (err) {
     alert('Не удалось сохранить отметку: ' + err.message);
   } finally {
@@ -1207,8 +1208,25 @@ export async function syncStepsWithOrder(orderId, delivered) {
     }
     changed = true;
   }
-  if (changed) await commitRouteChange();
+  if (changed) {
+    await commitRouteChange();
+    if (delivered) sendReportIfRouteDone().catch(e => console.warn('Итоги маршрута:', e));
+  }
   return inRoute;
+}
+
+/**
+ * Итоги маршрута админу: когда закрыта последняя точка (или водитель завершил маршрут сам).
+ * Повторы отсекает сервер — он помнит, сколько точек было в прошлом отчёте.
+ */
+async function sendReportIfRouteDone({ manual = false } = {}) {
+  if (!isOwnRoute()) return;
+  const points = state.builtRouteSteps.filter(s => s.type !== 'finish');
+  if (!points.some(s => s.done)) return;
+  if (!manual && points.some(s => !s.done)) return;
+  const res = await sendRouteReport();
+  if (res.ok && res.sent) showToast('🏁 Маршрут завершён · итоги отправлены админу', 3000);
+  else if (!res.ok) console.warn('Итоги маршрута не отправлены:', res.error);
 }
 
 /** Завершает свой маршрут: убирает его в базе и на экране. Задачи остаются в списке. */
@@ -1217,6 +1235,8 @@ export async function finishMyRoute() {
   if (!confirm('Завершить маршрут? Маршрут уберётся у всех. Задачи останутся в списке.')) return;
 
   const me = myId();
+  // Итоги — пока маршрут (время старта, километраж) ещё лежит в базе
+  await sendReportIfRouteDone({ manual: true }).catch(e => console.warn('Итоги маршрута:', e));
   try {
     await sbRest(`driver_locations?driver_id=eq.${me}`, {
       method: 'PATCH',
@@ -1319,6 +1339,8 @@ export async function applyProblemToRoute(orderIds, reason) {
   }
   relabelRouteSteps();
   await commitRouteChange();
+  // Отказ или перенос последней точки — маршрут тоже закончен
+  if (reason !== 'no_answer') sendReportIfRouteDone().catch(e => console.warn('Итоги маршрута:', e));
 }
 
 // ---------- Примерное время прибытия ----------
