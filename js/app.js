@@ -25,6 +25,9 @@ import {
   resetPickState, refreshOpenDriverPopup, onMapShown, centerMapOnMe
 } from './ui-map.js';
 import {
+  registerProblemCallbacks, openProblemModal, pickProblemReason, returnPostponed
+} from './problems.js';
+import {
   loadWarehouses, renderWarehousesList, saveWarehouse,
   editWarehouse, deleteWarehouse, toggleAddForm, resetWhForm
 } from './ui-warehouses.js';
@@ -107,6 +110,9 @@ const ACTIONS = {
   openClient: (ds) => openClientCard(ds.phone),
   openWhHistory: (ds) => openWarehouseCard(ds.id, ds.name),
   histUseAddr: (ds) => applyHistoryAddress(ds.idx),
+  openProblem: (ds) => openProblemModal(ds.ids),
+  pickProblem: (ds) => pickProblemReason(ds.reason),
+  returnToday: (ds) => returnPostponed(ds.id),
   histDelOrder: (ds) => deleteHistoryOrder(ds.id, ds.phone),
   histDelClient: (ds) => deleteHistoryClient(ds.phone),
   histDelVisit: (ds) => deleteHistoryVisit(ds.id, ds.whId, ds.whName),
@@ -153,6 +159,8 @@ registerRouteCallbacks({
   onClearOverlays: clearRouteOverlays,
   onOrdersChanged: renderOrdersList
 });
+
+registerProblemCallbacks({ onOrdersChanged: renderOrdersList });
 
 registerGpsCallbacks({
   onRenderDriversOnMap: renderDriversOnMap,

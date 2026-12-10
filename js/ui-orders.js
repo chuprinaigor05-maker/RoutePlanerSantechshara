@@ -1,6 +1,6 @@
 import {
   state, sbRest, haptic, isPickupOnlyTask, getManagerDisplayName,
-  canManageRoute, copyToClipboard, openTelegramChat, showToast
+  canManageRoute, copyToClipboard, openTelegramChat, showToast, isPostponed
 } from './state.js';
 import { esc, normalizeUaPhone, toNumber, isValidLatLng } from './utils.js';
 import {
@@ -270,6 +270,22 @@ export async function addOrder() {
   }
 }
 
+/** Метка «что пошло не так» у невыполненной задачи. */
+function problemTag(o) {
+  if (!o.problem || o.status === 'delivered') return '';
+  const when = o.problem_at ? new Date(o.problem_at) : null;
+  if (o.problem === 'postponed') {
+    if (isPostponed(o)) return '<span class="tag tag-amber">📅 Перенесено на завтра</span>';
+    const from = when ? when.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }) : '';
+    return `<span class="tag tag-amber">📅 Перенесено${from ? ` с ${esc(from)}` : ''}</span>`;
+  }
+  if (o.problem === 'no_answer') {
+    const t = when ? when.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) : '';
+    return `<span class="tag tag-red">📵 Не дозвонились${t ? ` в ${esc(t)}` : ''}</span>`;
+  }
+  return '';
+}
+
 /** Карточка одной задачи. */
 function taskCardHtml(o, etaMap = null) {
   const canRoute = canManageRoute();
@@ -296,13 +312,16 @@ function taskCardHtml(o, etaMap = null) {
         : '<span class="tag tag-amber">Забор на завтра</span>')
       : '',
     eta ? `<span class="tag tag-green">${esc(etaText(eta))}</span>` : '',
+    problemTag(o),
     mgrName ? `<span class="tag tag-blue">💼 ${esc(mgrName)}</span>` : ''
   ].filter(Boolean).join('');
+  const postponed = isPostponed(o);
 
   const actions = [
     (!isPickup && phone) ? `<button type="button" class="act-btn blue" data-act="openChat" data-phone="${esc(phone)}" title="Чат в Telegram" aria-label="Чат">✈️</button>` : '',
     (!isPickup && phone) ? `<button type="button" class="act-btn" data-act="copy" data-text="${esc(phone)}" title="Скопировать номер" aria-label="Скопировать номер">📞</button>` : '',
     !isPickup ? `<button type="button" class="act-btn" data-act="openReq" data-phone="${esc(phone)}" title="Реквизиты" aria-label="Реквизиты">💳</button>` : '',
+    (canRoute && !isPickup && !isDone && !postponed) ? `<button type="button" class="act-btn amber" data-act="openProblem" data-ids="${id}" title="Не получилось доставить" aria-label="Не получилось доставить">⚠️</button>` : '',
     canRoute ? `<button type="button" class="act-btn" onclick="window.editOrder(${id})" title="Изменить" aria-label="Изменить">✏️</button>` : '',
     `<button type="button" class="act-btn danger" data-act="deleteOrder" data-id="${id}" title="Удалить" aria-label="Удалить">🗑️</button>`
   ].join('');
@@ -316,11 +335,14 @@ function taskCardHtml(o, etaMap = null) {
           ${(!isPickup && (o.client_name || phone)) ? `<div class="task-meta">👤 ${esc([o.client_name, phone].filter(Boolean).join(' · '))}</div>` : ''}
           ${tags ? `<div class="tags">${tags}</div>` : ''}
           ${o.note ? `<div class="task-note">${esc(o.note)}</div>` : ''}
+          ${(o.problem_note && !isDone) ? `<div class="task-note">⚠️ ${esc(o.problem_note)}</div>` : ''}
           ${(!isPickup && whNames.length) ? `<div class="task-meta">🏭 ${esc(whNames.join(', '))}</div>` : ''}
         </div>
       </div>
       <div class="task-actions">
-        ${canRoute
+        ${postponed
+          ? `<button type="button" class="wh-btn wh-btn-edit done-btn" style="padding:11px;" data-act="returnToday" data-id="${id}">↩️ Вернуть на сегодня</button>`
+          : canRoute
           // Отмечать выполнение может только водитель или админ
           ? `<button type="button" class="wh-btn ${isDone ? 'wh-btn-edit' : 'wh-btn-map'} done-btn" style="padding:11px;" data-act="toggleOrder" data-id="${id}" data-next="${isDone ? '0' : '1'}">${isDone ? '↩️ Вернуть' : '✅ Готово'}</button>`
           : `<span class="tag ${isDone ? 'tag-green' : ''} done-btn" style="justify-content:center; padding:11px;">${isDone ? '✓ Выполнено' : '⏳ В работе'}</span>`}
@@ -336,8 +358,9 @@ export function renderOrdersList() {
   const buildBlock = document.getElementById('build-route-block');
   const clearBtn = document.getElementById('clear-orders-btn');
 
-  const active = state.orders.filter(o => o.status !== 'delivered');
+  const active = state.orders.filter(o => o.status !== 'delivered' && !isPostponed(o));
   const done = state.orders.filter(o => o.status === 'delivered');
+  const later = state.orders.filter(o => o.status !== 'delivered' && isPostponed(o));
   const etaMap = active.length ? orderEtaMap() : null;
 
   if (listCount) listCount.textContent = active.length;
@@ -356,6 +379,9 @@ export function renderOrdersList() {
       listEl.innerHTML = (active.length
         ? active.map(o => taskCardHtml(o, etaMap)).join('')
         : '<div class="empty-state"><span class="empty-icon">🎉</span>Все задачи выполнены</div>')
+        + (later.length
+          ? `<details class="done-group"><summary>📅 Перенесено на завтра · ${later.length}</summary>${later.map(o => taskCardHtml(o)).join('')}</details>`
+          : '')
         + (done.length
           ? `<details class="done-group"><summary>✓ Выполненные · ${done.length}</summary>${done.map(o => taskCardHtml(o)).join('')}</details>`
           : '');

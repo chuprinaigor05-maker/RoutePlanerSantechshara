@@ -51,6 +51,17 @@ export const PICKUP_MARKER = '__WAREHOUSE_PICKUP__';
 /** Сегодняшняя дата по локальному времени (вычисляется при каждом вызове, не один раз при загрузке). */
 export const getToday = () => localDateStr();
 
+export function getTomorrow() {
+  const d = new Date();
+  d.setDate(d.getDate() + 1);
+  return localDateStr(d);
+}
+
+/** Задачу перенесли на другой день — сегодня её нет в маршруте. */
+export function isPostponed(o) {
+  return Boolean(o?.postponed_until) && String(o.postponed_until) > getToday();
+}
+
 const ONLINE_WINDOW_MS = 30 * 60 * 1000; // водитель считается онлайн, если отметка моложе 30 минут
 const RADIUS_KEY = 'driver_nearby_radius_km';
 

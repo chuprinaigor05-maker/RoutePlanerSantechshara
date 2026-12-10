@@ -6,7 +6,7 @@
   <title>Доставки</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <script>window.initGoogleMap = window.initGoogleMap || function() {};</script>
-  <link rel="stylesheet" href="./css/style.css?v=357">
+  <link rel="stylesheet" href="./css/style.css?v=358">
 </head>
 <body>
 
@@ -387,6 +387,38 @@
     </div>
   </div>
 
+  <!-- ШТОРКА: ДОСТАВКА НЕ СОСТОЯЛАСЬ -->
+  <div id="problem-modal" class="sheet-backdrop" onclick="if(event.target===this) window.closeProblemModal()">
+    <div class="sheet">
+      <div class="sheet-head">
+        <div class="sheet-title">⚠️ Не получилось доставить</div>
+        <button type="button" class="icon-btn" onclick="window.closeProblemModal()" aria-label="Закрыть">✕</button>
+      </div>
+      <div class="hint-text" id="problem-target" style="margin-bottom:12px;"></div>
+
+      <div class="problem-options">
+        <button type="button" class="problem-opt" data-act="pickProblem" data-reason="no_answer">
+          <span class="problem-opt-title">📵 Клиент не отвечает / нет на месте</span>
+          <span class="problem-opt-sub">Точка уйдёт в конец маршрута — заедем позже</span>
+        </button>
+        <button type="button" class="problem-opt" data-act="pickProblem" data-reason="postponed">
+          <span class="problem-opt-title">📅 Перенести на завтра</span>
+          <span class="problem-opt-sub">Уберём из сегодняшнего маршрута, завтра появится сама</span>
+        </button>
+        <button type="button" class="problem-opt" data-act="pickProblem" data-reason="refused">
+          <span class="problem-opt-title">✖️ Клиент отказался</span>
+          <span class="problem-opt-sub">Задача уйдёт в историю как отказ</span>
+        </button>
+      </div>
+
+      <div class="input-group">
+        <label for="problem-note">Комментарий (необязательно)</label>
+        <input type="text" id="problem-note" maxlength="300" autocomplete="off" placeholder="Например: перезвонить после 18:00">
+      </div>
+      <button type="button" class="btn btn-primary" id="problem-submit" onclick="window.submitProblem()" disabled>Сообщить менеджеру</button>
+    </div>
+  </div>
+
   <!-- НИЖНЯЯ НАВИГАЦИЯ -->
   <nav class="tab-bar">
     <button type="button" class="tab-btn active" id="tab-orders" onclick="window.switchTab('orders')">
@@ -433,21 +465,22 @@
   <script type="importmap">
   {
     "imports": {
-      "./js/app.js": "./js/app.js?v=357",
-      "./js/auth.js": "./js/auth.js?v=357",
-      "./js/eta.js": "./js/eta.js?v=357",
-      "./js/config.js": "./js/config.js?v=357",
-      "./js/geo.js": "./js/geo.js?v=357",
-      "./js/gps.js": "./js/gps.js?v=357",
-      "./js/notify.js": "./js/notify.js?v=357",
-      "./js/route.js": "./js/route.js?v=357",
-      "./js/state.js": "./js/state.js?v=357",
-      "./js/ui-admin.js": "./js/ui-admin.js?v=357",
-      "./js/ui-history.js": "./js/ui-history.js?v=357",
-      "./js/ui-map.js": "./js/ui-map.js?v=357",
-      "./js/ui-orders.js": "./js/ui-orders.js?v=357",
-      "./js/ui-warehouses.js": "./js/ui-warehouses.js?v=357",
-      "./js/utils.js": "./js/utils.js?v=357"
+      "./js/app.js": "./js/app.js?v=358",
+      "./js/auth.js": "./js/auth.js?v=358",
+      "./js/eta.js": "./js/eta.js?v=358",
+      "./js/problems.js": "./js/problems.js?v=358",
+      "./js/config.js": "./js/config.js?v=358",
+      "./js/geo.js": "./js/geo.js?v=358",
+      "./js/gps.js": "./js/gps.js?v=358",
+      "./js/notify.js": "./js/notify.js?v=358",
+      "./js/route.js": "./js/route.js?v=358",
+      "./js/state.js": "./js/state.js?v=358",
+      "./js/ui-admin.js": "./js/ui-admin.js?v=358",
+      "./js/ui-history.js": "./js/ui-history.js?v=358",
+      "./js/ui-map.js": "./js/ui-map.js?v=358",
+      "./js/ui-orders.js": "./js/ui-orders.js?v=358",
+      "./js/ui-warehouses.js": "./js/ui-warehouses.js?v=358",
+      "./js/utils.js": "./js/utils.js?v=358"
     }
   }
   </script>

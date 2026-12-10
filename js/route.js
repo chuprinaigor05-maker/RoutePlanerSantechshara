@@ -1,7 +1,7 @@
 import { CONFIG } from './config.js';
 import {
   state, sbRest, getToday, haptic, canManageRoute, isPickupOnlyTask,
-  getManagerDisplayName, showToast
+  getManagerDisplayName, showToast, isPostponed
 } from './state.js';
 import { esc, toNumber, haversineDist, normalizeUaPhone, isValidLatLng } from './utils.js';
 import { notify } from './notify.js';
@@ -41,8 +41,9 @@ function stepOrderIds(st) {
   return st.orderId ? [Number(st.orderId)] : [];
 }
 
+/** Задачи на сегодня: перенесённые на другой день в маршрут не попадают. */
 function activeOrderIdSet() {
-  return new Set(state.orders.map(o => Number(o.id)));
+  return new Set(state.orders.filter(o => !isPostponed(o)).map(o => Number(o.id)));
 }
 
 /** Шаг актуален, если хотя бы один его заказ ещё существует. Шаги без привязки к заказам оставляем. */
@@ -360,7 +361,7 @@ function relabelRouteSteps() {
     if (st.type === 'warehouse' && st.warehouseId) {
       const whId = Number(st.warehouseId);
       const linked = state.orders.filter(o =>
-        (o.status !== 'delivered' || isPickupOnlyTask(o)) &&
+        (o.status !== 'delivered' || isPickupOnlyTask(o)) && !isPostponed(o) &&
         (o.warehouse_ids || []).map(Number).includes(whId)
       );
       const labels = linked.map(o => {
@@ -576,7 +577,7 @@ export function countTasksOutsideRoute() {
   if (!isOwnRoute()) return 0;
   const inRoute = new Set();
   state.builtRouteSteps.forEach(st => stepOrderIds(st).forEach(id => inRoute.add(id)));
-  return state.orders.filter(o => o.status !== 'delivered' && !inRoute.has(Number(o.id))).length;
+  return state.orders.filter(o => o.status !== 'delivered' && !isPostponed(o) && !inRoute.has(Number(o.id))).length;
 }
 
 /**
@@ -588,7 +589,7 @@ export async function buildOptimalRoute({ auto = false } = {}) {
     if (!auto) alert('Строить маршрут может водитель или администратор.');
     return;
   }
-  const activeTasks = state.orders.filter(o => o.status !== 'delivered');
+  const activeTasks = state.orders.filter(o => o.status !== 'delivered' && !isPostponed(o));
   if (activeTasks.length === 0) {
     if (!auto) alert('Нет активных задач на сегодня.');
     return;
@@ -845,7 +846,7 @@ export async function buildOptimalRoute({ auto = false } = {}) {
 function orderIdsForWarehouse(whId) {
   const id = Number(whId);
   return state.orders
-    .filter(o => (o.status !== 'delivered' || isPickupOnlyTask(o)) && (o.warehouse_ids || []).map(Number).includes(id))
+    .filter(o => (o.status !== 'delivered' || isPickupOnlyTask(o)) && !isPostponed(o) && (o.warehouse_ids || []).map(Number).includes(id))
     .map(o => Number(o.id));
 }
 
@@ -1293,6 +1294,33 @@ export function findEnRouteWarehouses(driver, radiusKm = 10) {
   return { list: candidates, nextTarget };
 }
 
+// ---------- Доставка не состоялась ----------
+
+/**
+ * Перестраивает свой маршрут после отметки «не получилось».
+ * no_answer — точка уходит в конец (заедем позже), перенос и отказ — точка убирается.
+ */
+export async function applyProblemToRoute(orderIds, reason) {
+  if (!isOwnRoute()) return;
+  const ids = new Set(orderIds.map(Number));
+  const steps = state.builtRouteSteps;
+  if (reason === 'no_answer') {
+    const idx = steps.findIndex(st => !st.done && st.type === 'client' && stepCloseIds(st).some(id => ids.has(id)));
+    if (idx < 0) return;
+    const [st] = steps.splice(idx, 1);
+    delete st.arrivedAt;
+    delete st.arrivalSource;
+    st.pinned = false;
+    delete st.pinPos;
+    const finishIdx = steps.findIndex(s => s.type === 'finish');
+    steps.splice(finishIdx >= 0 ? finishIdx : steps.length, 0, st);
+  } else {
+    pruneRouteToOrders();
+  }
+  relabelRouteSteps();
+  await commitRouteChange();
+}
+
 // ---------- Примерное время прибытия ----------
 
 let routeFc = []; // прогноз по точкам показанного маршрута, пересчитывается при каждой отрисовке списка
@@ -1428,6 +1456,9 @@ function nextStepHtml(idx) {
         ${own ? `<button type="button" class="btn btn-success" data-act="toggleStep" data-idx="${idx}">✅ Готово</button>` : ''}
       </div>
       ${arrival}
+      ${(own && st.type === 'client' && stepCloseIds(st).length)
+        ? `<button type="button" class="btn btn-outline problem-btn" data-act="openProblem" data-ids="${esc(stepCloseIds(st).join(','))}">⚠️ Не получилось доставить</button>`
+        : ''}
       ${extra.trim() ? `<div class="act-row" style="margin-top:10px;">${extra}</div>` : ''}
     </div>`;
 }

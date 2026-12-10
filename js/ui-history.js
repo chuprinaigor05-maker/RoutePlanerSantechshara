@@ -182,6 +182,18 @@ export async function openClientCard(phone) {
   }
 }
 
+const PROBLEM_HISTORY = {
+  no_answer: '📵 Не дозвонились',
+  postponed: '📅 Переносили',
+  refused: '✖️ Отказ'
+};
+
+function statusTag(o) {
+  if (o.status === 'delivered') return '<span class="tag tag-green">✓</span>';
+  if (o.status === 'cancelled') return '<span class="tag tag-red">отказ</span>';
+  return `<span class="tag">${o.archived_at ? '—' : 'в работе'}</span>`;
+}
+
 function warehouseNames(ids) {
   return (ids || [])
     .map(id => state.warehouses.find(w => Number(w.id) === Number(id))?.name)
@@ -254,8 +266,9 @@ function clientCardHtml(phone, orders, visits) {
         <div class="hist-row-main">
           <div><b>${esc(fmtDate(o.created_at))}</b> · ${esc(o.address || '')}</div>
           <div class="small muted">${[whs.length ? '🏭 ' + whs.join(', ') : '', mgr ? '💼 ' + mgr : ''].filter(Boolean).map(esc).join(' · ')}</div>
+          ${o.problem ? `<div class="small" style="color:var(--amber); margin-top:2px;">${esc(PROBLEM_HISTORY[o.problem] || '')}${o.problem_note ? ': ' + esc(o.problem_note) : ''}</div>` : ''}
         </div>
-        <span class="tag ${o.status === 'delivered' ? 'tag-green' : ''}">${o.status === 'delivered' ? '✓' : (o.archived_at ? '—' : 'в работе')}</span>
+        ${statusTag(o)}
         ${canDel ? `<button type="button" class="act-btn danger sm" data-act="histDelOrder" data-id="${esc(o.id)}" data-phone="${esc(phone)}" aria-label="Удалить заказ из истории">🗑️</button>` : ''}
       </div>`;
     }).join('')}` : emptyState('📦', 'Заказов с этим номером нет');
