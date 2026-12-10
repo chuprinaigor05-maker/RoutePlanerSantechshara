@@ -5,6 +5,7 @@ import {
 } from './state.js';
 import { esc, toNumber, haversineDist, normalizeUaPhone, isValidLatLng } from './utils.js';
 import { notify } from './notify.js';
+import { forecastRoute, ensureDwellStats, etaText, clockLabel } from './eta.js';
 
 let mapRedrawCallback = null;
 let clearMapOverlaysCallback = null;
@@ -1292,6 +1293,54 @@ export function findEnRouteWarehouses(driver, radiusKm = 10) {
   return { list: candidates, nextTarget };
 }
 
+// ---------- Примерное время прибытия ----------
+
+let routeFc = []; // прогноз по точкам показанного маршрута, пересчитывается при каждой отрисовке списка
+
+function refreshAfterDwell() {
+  renderRouteStepsList();
+  ordersChangedCallback?.();
+}
+
+/** Прогноз для точки показанного маршрута (для попапа на карте). */
+export function forecastForStep(st) {
+  const idx = state.builtRouteSteps.indexOf(st);
+  if (idx < 0) return null;
+  return forecastRoute(state.builtRouteSteps, state.activeRouteStart)[idx];
+}
+
+/**
+ * Прогноз по задачам: id задачи → { etaMs, minutesLeft, onSite }.
+ * Берём сегодняшние маршруты всех водителей; свой маршрут — из памяти (он свежее).
+ */
+export function orderEtaMap() {
+  ensureDwellStats(refreshAfterDwell);
+  const map = new Map();
+  const add = (steps, start) => {
+    const fc = forecastRoute(steps, start);
+    steps.forEach((st, i) => {
+      if (!fc[i]) return;
+      stepCloseIds(st).forEach(id => { if (!map.has(id)) map.set(id, fc[i]); });
+    });
+  };
+  if (state.builtRouteSteps.length && state.activeRouteDate === getToday()) {
+    add(state.builtRouteSteps, state.activeRouteStart);
+  }
+  state.driverLocations.forEach(d => {
+    if (state.builtRouteSteps.length && Number(d.driver_id) === Number(state.routeOwnerId)) return;
+    const steps = liveRouteSteps(d);
+    if (steps.length) add(steps, d.route_data.start);
+  });
+  return map;
+}
+
+function etaHtml(idx, big = false) {
+  const f = routeFc[idx];
+  if (!f) return '';
+  if (f.onSite) return '';
+  return `<div class="step-eta${big ? ' big' : ''}">${esc(etaText(f))}</div>`;
+}
+
 // ---------- Список точек маршрута ----------
 
 function stepNumClass(st) {
@@ -1370,6 +1419,7 @@ function nextStepHtml(idx) {
         <div class="step-num ${stepNumClass(st)}">${st.type === 'finish' ? '🏁' : idx + 1}</div>
         <div class="step-body">
           <div class="step-title">${stepIcon(st)} ${esc(stepDisplayTitle(st))}</div>
+          ${etaHtml(idx, true)}
           ${stepInfoHtml(st)}
         </div>
       </div>
@@ -1400,7 +1450,9 @@ function compactStepHtml(idx) {
       <div class="step-num ${stepNumClass(st)}">${st.done ? '✓' : (isFinish ? '🏁' : idx + 1)}</div>
       <div class="step-body">
         <div class="step-title">${stepIcon(st)} ${esc(stepDisplayTitle(st))}</div>
-        ${st.done ? (stepTimingText(idx) ? `<div class="step-sub step-timing">${esc(stepTimingText(idx))}</div>` : '') : stepInfoHtml(st)}
+        ${st.done
+          ? `${st.doneAt ? `<div class="step-sub step-timing">✓ в ${esc(clockLabel(st.doneAt))}${stepTimingText(idx) ? ' · ' + esc(stepTimingText(idx)) : ''}</div>` : ''}`
+          : etaHtml(idx) + stepInfoHtml(st)}
         ${extra.trim() ? `<div class="step-actions">${extra}</div>` : ''}
       </div>
       <div class="step-side">${nav}${toggle}</div>
@@ -1415,6 +1467,8 @@ export function renderRouteStepsList() {
   const own = isOwnRoute();
   const steps = state.builtRouteSteps;
   let html = '';
+  ensureDwellStats(refreshAfterDwell);
+  routeFc = forecastRoute(steps, state.activeRouteStart);
 
   if (!own) {
     const owner = state.driverLocations.find(d => Number(d.driver_id) === Number(state.routeOwnerId));

@@ -1,6 +1,7 @@
 import { state, haptic, getEffectiveRadiusKm, isDriverOnline } from './state.js';
 import { esc, toNumber, formatTime, haversineDist, normalizeUaPhone, isValidLatLng } from './utils.js';
-import { renderRouteUI, findEnRouteWarehouses, isOwnRoute, syncRouteToCloud } from './route.js';
+import { renderRouteUI, findEnRouteWarehouses, isOwnRoute, syncRouteToCloud, forecastForStep } from './route.js';
+import { etaText, clockLabel } from './eta.js';
 import { setTaskMode, renderOrderWarehouseChips } from './ui-orders.js';
 
 let switchTabCallback = null;
@@ -257,7 +258,9 @@ async function fetchOsrmRoute(points) {
       distKm: route.distance / 1000,
       durMin: Math.round(route.duration / 60),
       // Время каждого отрезка: нужно серверу для напоминания «набрать клиента за час»
-      legsMin: (route.legs || []).map(l => Math.round((Number(l.duration) || 0) / 60))
+      legsMin: (route.legs || []).map(l => Math.round((Number(l.duration) || 0) / 60)),
+      // Длина каждого отрезка: по ней режем общую линию на участки между точками
+      legsKm: (route.legs || []).map(l => (Number(l.distance) || 0) / 1000)
     };
   } catch (e) {
     return null;
@@ -274,7 +277,98 @@ function straightLineRoute(points) {
     distKm += km;
     legsMin.push(Math.round(km * 1.8));
   }
-  return { path: points, distKm, durMin: Math.round(distKm * 1.8), legsMin, approximate: true };
+  return { path: points, distKm, durMin: Math.round(distKm * 1.8), legsMin, approximate: true, straight: true };
+}
+
+/**
+ * Режет линию маршрута на участки «точка → точка».
+ * Для прямых линий участок — просто пара соседних точек. Для дорожной линии OSRM
+ * границы ищем по длине: доля пройденного пути до границы равна доле длины отрезков.
+ */
+function splitPathByLegs(route, legCount) {
+  const path = route.path || [];
+  if (route.straight) {
+    return Array.from({ length: legCount }, (_, i) => path.slice(i, i + 2));
+  }
+  const legsKm = route.legsKm;
+  if (!Array.isArray(legsKm) || legsKm.length !== legCount || path.length < 2) return null;
+
+  const cum = [0];
+  for (let i = 1; i < path.length; i++) {
+    cum.push(cum[i - 1] + haversineDist(path[i - 1].lat, path[i - 1].lng, path[i].lat, path[i].lng));
+  }
+  const totalPath = cum[cum.length - 1];
+  const totalLegs = legsKm.reduce((a, b) => a + b, 0);
+  if (!(totalPath > 0) || !(totalLegs > 0)) return null;
+
+  const parts = [];
+  let startIdx = 0;
+  let acc = 0;
+  for (let k = 0; k < legCount; k++) {
+    acc += legsKm[k];
+    let endIdx;
+    if (k === legCount - 1) {
+      endIdx = path.length - 1;
+    } else {
+      const target = (acc / totalLegs) * totalPath;
+      endIdx = startIdx;
+      while (endIdx < path.length - 1 && cum[endIdx] < target) endIdx++;
+      // ближайшая из двух соседних вершин
+      if (endIdx > startIdx && Math.abs(cum[endIdx - 1] - target) < Math.abs(cum[endIdx] - target)) endIdx--;
+    }
+    parts.push(path.slice(startIdx, endIdx + 1));
+    startIdx = endIdx;
+  }
+  return parts;
+}
+
+const LINE_STYLE = {
+  passed: { strokeColor: '#9ca3af', strokeOpacity: 0.55, strokeWeight: 4, zIndex: 10 },
+  current: { strokeColor: '#10b981', strokeOpacity: 0.95, strokeWeight: 7, zIndex: 30 },
+  future: { strokeColor: '#2563eb', strokeOpacity: 0.85, strokeWeight: 5, zIndex: 20 }
+};
+
+/** Стрелки направления, чтобы на пересечениях было видно, куда линия идёт дальше. */
+function arrowIcons(color) {
+  return [{
+    icon: {
+      path: google.maps.SymbolPath.FORWARD_CLOSED_ARROW,
+      scale: 2.6,
+      fillColor: '#ffffff',
+      fillOpacity: 1,
+      strokeColor: color,
+      strokeWeight: 1.5
+    },
+    offset: '60px',
+    repeat: '110px'
+  }];
+}
+
+/** Рисует маршрут участками: пройденные — серые, текущий — зелёный, впереди — синие со стрелками. */
+function drawRouteLegs(route, valid) {
+  const parts = splitPathByLegs(route, valid.length);
+  if (!parts) {
+    // Не смогли разрезать — рисуем одной линией, как раньше
+    state.gRouteOverlays.push(new google.maps.Polyline({
+      path: route.path, geodesic: true, map: state.gmap, ...LINE_STYLE.future, icons: arrowIcons(LINE_STYLE.future.strokeColor)
+    }));
+    return;
+  }
+  const currentIdx = valid.findIndex(s => !s.done);
+  parts.forEach((part, i) => {
+    if (part.length < 2) return;
+    const kind = valid[i].done ? 'passed' : (i === currentIdx ? 'current' : 'future');
+    const style = LINE_STYLE[kind];
+    state.gRouteOverlays.push(new google.maps.Polyline({
+      path: part,
+      geodesic: true,
+      map: state.gmap,
+      clickable: false,
+      ...style,
+      strokeOpacity: route.approximate && kind !== 'passed' ? style.strokeOpacity * 0.85 : style.strokeOpacity,
+      icons: kind === 'passed' ? [] : arrowIcons(style.strokeColor)
+    }));
+  });
 }
 
 /** Записывает в точки маршрута время отрезка до каждой из них. true — что-то поменялось. */
@@ -324,7 +418,7 @@ export async function drawRouteOnMapAndList(startPos, steps, fitMap = true) {
     const m = new google.maps.Marker({
       position: pos,
       map: state.gmap,
-      label: { text: isFinish ? '🏁' : String(idx + 1), color: '#ffffff', fontWeight: 'bold', fontSize: '12px' },
+      label: { text: isFinish ? '🏁' : (st.done ? '✓' : String(idx + 1)), color: '#ffffff', fontWeight: 'bold', fontSize: '12px' },
       icon: {
         path: google.maps.SymbolPath.CIRCLE,
         scale: 14,
@@ -339,6 +433,11 @@ export async function drawRouteOnMapAndList(startPos, steps, fitMap = true) {
       clearHighlightOverlays();
       state.openDriverId = null;
       const phone = normalizeUaPhone(st.phone);
+      // Время считаем в момент нажатия — оно всегда свежее.
+      const fc = st.done ? null : forecastForStep(st);
+      const etaBlock = st.done
+        ? (st.doneAt ? `<div style="margin-top:3px; color:#6b7280 !important; font-size:12px;">✓ Выполнено в ${esc(clockLabel(st.doneAt))}</div>` : '')
+        : (fc ? `<div style="margin-top:3px; color:#059669 !important; font-weight:700; font-size:12px;">${esc(etaText(fc))}</div>` : '');
       const nameBlock = st.clientName ? `<div style="margin-top:3px; color:#111827 !important; font-weight:600; font-size:12px;">👤 ${esc(st.clientName)}</div>` : '';
       const mgrBlock = st.managerName ? `<div style="margin-top:3px; color:#2563eb !important; font-weight:600; font-size:12px;">💼 Менеджер: ${esc(st.managerName)}</div>` : '';
       const extraNote = st.note ? `<div style="margin-top:4px; color:#b45309 !important; font-weight:600;">🔑 ${esc(st.note)}</div>` : '';
@@ -348,6 +447,7 @@ export async function drawRouteOnMapAndList(startPos, steps, fitMap = true) {
       state.sharedInfoWindow.setContent(`
         <div style="color:#111827 !important; font-size:13px; max-width:240px; line-height:1.35;">
           <div style="font-weight:700; color:#111827 !important;">${idx + 1}. ${esc(st.title)}</div>
+          ${etaBlock}
           ${nameBlock}
           ${mgrBlock}
           <div style="color:#374151 !important; margin-top:3px;">${esc(st.subtitle)}</div>
@@ -372,15 +472,7 @@ export async function drawRouteOnMapAndList(startPos, steps, fitMap = true) {
   }
 
   if (state.gmap) {
-    const poly = new google.maps.Polyline({
-      path: route.path,
-      geodesic: true,
-      strokeColor: '#2563eb',
-      strokeOpacity: route.approximate ? 0.75 : 0.85,
-      strokeWeight: route.approximate ? 4 : 5,
-      map: state.gmap
-    });
-    state.gRouteOverlays.push(poly);
+    drawRouteLegs(route, valid);
     if (fitMap) state.gmap.fitBounds(bounds, 45);
   }
 

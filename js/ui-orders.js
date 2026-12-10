@@ -5,9 +5,10 @@ import {
 import { esc, normalizeUaPhone, toNumber, isValidLatLng } from './utils.js';
 import {
   pruneRouteToOrders, commitRouteChange, clearAllRoutes, syncStepsWithOrder,
-  isOwnRoute, buildOptimalRoute, renderRouteUI, recordOrderVisitOutsideRoute
+  isOwnRoute, buildOptimalRoute, renderRouteUI, recordOrderVisitOutsideRoute, orderEtaMap
 } from './route.js';
 import { notify } from './notify.js';
+import { etaText } from './eta.js';
 import { clearOrderPhoneHistory } from './ui-history.js';
 
 // Выбирать менеджера задачи может только администратор
@@ -270,8 +271,9 @@ export async function addOrder() {
 }
 
 /** Карточка одной задачи. */
-function taskCardHtml(o) {
+function taskCardHtml(o, etaMap = null) {
   const canRoute = canManageRoute();
+  const eta = o.status !== 'delivered' ? etaMap?.get(Number(o.id)) : null;
   const isPickup = isPickupOnlyTask(o);
   const isNpSend = isPickup && o.np_send === true;
   const whNames = (o.warehouse_ids || [])
@@ -293,6 +295,7 @@ function taskCardHtml(o) {
         ? `<span class="tag tag-red">📮 Новая почта · ${o.np_size === 'large' ? 'крупная' : 'мелкая'}</span>`
         : '<span class="tag tag-amber">Забор на завтра</span>')
       : '',
+    eta ? `<span class="tag tag-green">${esc(etaText(eta))}</span>` : '',
     mgrName ? `<span class="tag tag-blue">💼 ${esc(mgrName)}</span>` : ''
   ].filter(Boolean).join('');
 
@@ -335,6 +338,7 @@ export function renderOrdersList() {
 
   const active = state.orders.filter(o => o.status !== 'delivered');
   const done = state.orders.filter(o => o.status === 'delivered');
+  const etaMap = active.length ? orderEtaMap() : null;
 
   if (listCount) listCount.textContent = active.length;
   if (clearBtn) clearBtn.style.display = (canRoute && state.orders.length > 0) ? 'inline-block' : 'none';
@@ -350,10 +354,10 @@ export function renderOrdersList() {
     } else {
       // Активные сверху, выполненные свёрнуты внизу — список не превращается в кашу.
       listEl.innerHTML = (active.length
-        ? active.map(taskCardHtml).join('')
+        ? active.map(o => taskCardHtml(o, etaMap)).join('')
         : '<div class="empty-state"><span class="empty-icon">🎉</span>Все задачи выполнены</div>')
         + (done.length
-          ? `<details class="done-group"><summary>✓ Выполненные · ${done.length}</summary>${done.map(taskCardHtml).join('')}</details>`
+          ? `<details class="done-group"><summary>✓ Выполненные · ${done.length}</summary>${done.map(o => taskCardHtml(o)).join('')}</details>`
           : '');
     }
   }
