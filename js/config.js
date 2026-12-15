@@ -1,7 +1,9 @@
 export const CONFIG = {
   SUPABASE_URL: "https://jwtyjhmvmlnanqwkvpvs.supabase.co",
   SUPABASE_KEY: "sb_publishable_WWpk3fDBOoTyHxvbhl9YEA_0vq3vM-v",
-  GOOGLE_MAPS_KEY: "AIzaSyDD7_sEBPN1Lc3m6uGGIecmgvWyT-Io4fg",
+  // Ключ виден в браузере всем, кто открывает приложение. Защищает его только
+  // ограничение в Google Cloud: по сайту (HTTP referrer) и по списку API.
+  GOOGLE_MAPS_KEY: "ВСТАВЬТЕ_НОВЫЙ_КЛЮЧ",
   DEFAULT_START: {
     lat: 50.5205,
     lng: 30.4675,

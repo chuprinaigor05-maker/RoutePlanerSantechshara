@@ -3,6 +3,7 @@ import {
   openExternalUrl, openTelegramChat, copyToClipboard, haptic, showToast
 } from './state.js';
 import { toNumber, isValidLatLng } from './utils.js';
+import { CONFIG } from './config.js';
 import {
   handleSafeAddressInput, pickKyivPrediction, selectGeoCandidate, geocodeClientAddress
 } from './geo.js';
@@ -176,6 +177,16 @@ registerMapCallbacks({
 window.switchTab = switchTab;
 window.centerMapOnMe = () => centerMapOnMe();
 window.initGoogleMap = () => createGoogleMapInstance();
+
+// Карта Google грузится отсюда, а не из index.html: ключ хранится только в config.js.
+(function loadGoogleMaps() {
+  const s = document.createElement('script');
+  s.src = 'https://maps.googleapis.com/maps/api/js?key=' + encodeURIComponent(CONFIG.GOOGLE_MAPS_KEY) +
+    '&language=ru&region=UA&callback=initGoogleMap';
+  s.async = true;
+  s.defer = true;
+  document.head.appendChild(s);
+})();
 window.onDriverActionLocation = (reason, fallback) => pingDriverLocation(reason, fallback);
 window.handleSafeAddressInput = handleSafeAddressInput;
 window.pickKyivPrediction = pickKyivPrediction;
