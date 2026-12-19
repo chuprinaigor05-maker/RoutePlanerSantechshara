@@ -3,25 +3,53 @@ import { esc } from './utils.js';
 
 export function cargoLoads(visits, driverId, day) {
   const loads = new Map();
-  for (const v of visits || []) {
-    if (v.kind !== 'warehouse' || v.visit_date !== day || Number(v.driver_id) !== Number(driverId)) continue;
-    for (const id of (v.order_ids || []).map(Number)) {
+  const add = (ids, wh, name) => {
+    const warehouse = Number(wh);
+    if (!Number.isSafeInteger(warehouse) || warehouse <= 0 || !Array.isArray(ids)) return;
+    for (const raw of ids) {
+      const id = Number(raw);
+      if (!Number.isSafeInteger(id) || id <= 0) continue;
       if (!loads.has(id)) loads.set(id, new Map());
-      loads.get(id).set(Number(v.warehouse_id), v.warehouse_name || '');
+      loads.get(id).set(warehouse, name || loads.get(id).get(warehouse));
     }
+  };
+  for (const v of visits || []) if (v.kind === 'warehouse' && v.visit_date === day && Number(v.driver_id) === Number(driverId)) add(v.order_ids, v.warehouse_id, v.warehouse_name);
+  if (state.activeRouteDate === day && Number(state.routeOwnerId) === Number(driverId)) {
+    for (const s of state.builtRouteSteps || []) if (s.done && s.type === 'warehouse') add(s.orderIds || [s.orderId], s.warehouseId);
   }
   return loads;
 }
 export function cargoRows(loads, orders) {
   const byId = new Map((orders || []).map(o => [Number(o.id), o]));
-  return [...loads].map(([id, warehouses]) => ({
-    id, warehouses: [...warehouses].map(([warehouseId, name]) => ({ id: warehouseId, name })),
-    destination: byId.get(id)?.address || '', note: byId.get(id)?.note || '', check: ''
-  }));
+  const names = new Map((state.warehouses || []).map(w => [Number(w.id), w.name]));
+  const rows = [];
+  for (const [id, loaded] of loads) {
+    const o = byId.get(id);
+    const pickup = o && (o.address === '__WAREHOUSE_PICKUP__' || String(o.address || '').startsWith('📦 Забор со склада'));
+    const required = [...new Set((o?.warehouse_ids || []).map(Number))];
+    const warehouses = [...loaded].map(([wh, name]) => ({ id: wh, name: names.get(wh) || name || 'Склад №' + wh }));
+    const missing = required.filter(wh => !loaded.has(wh));
+    let check = '';
+    if (!o) check = 'Задача недоступна';
+    else if (o.status === 'cancelled' || o.problem === 'refused') check = 'Отказ клиента';
+    else if (o.archived_at) check = 'Задача в архиве';
+    else if (o.postponed_until && String(o.postponed_until) > String(getToday())) check = 'Доставка перенесена';
+    else if (warehouses.some(w => !required.includes(w.id))) check = 'Изменились склады';
+    rows.push({ id, warehouses, check, note: o?.note || '', type: pickup && !o.np_send ? 'На завтра' : pickup ? 'Новая почта' : 'Доставка', destination: pickup ? '' : [o?.client_name, o?.address].filter(Boolean).join(' · '), missing: missing.map(wh => names.get(wh) || 'Склад №' + wh) });
+  }
+  return rows;
 }
-export function cargoHtml(rows) {
-  if (!rows?.length) return '<div class="card empty-state">В машине пока нет товаров</div>';
-  return rows.map(r => '<article class="cargo-order"><strong>Заказ №' + esc(r.id) + '</strong></article>').join('');
+export function cargoHtml(rows, byWarehouse) {
+  const onboard = rows.filter(r => !r.check);
+  const review = rows.filter(r => r.check);
+  const groups = new Map();
+  for (const row of onboard) for (const w of row.warehouses) {
+    if (!groups.has(w.id)) groups.set(w.id, { name: w.name, orders: [] });
+    groups.get(w.id).orders.push(row);
+  }
+  const summary = '<div class="card cargo-counts">' + [[onboard.length,'Заказов'],[groups.size,'Складов'],[review.length,'Проверить']].map(([n,l]) => '<div><strong>'+n+'</strong>'+l+'</div>').join('') + '</div>';
+  const card = r => '<div class="card"><article class="cargo-order"><strong>Заказ №'+esc(r.id)+'</strong>'+ (r.note ? esc(r.note) : '') + r.warehouses.map(w => esc(w.name)).join('') + '</article></div>';
+  return summary + (review.length ? '<h2>Проверить · '+review.length+'</h2>'+review.map(card).join('') : '') + (onboard.length ? '<h2>В машине · '+onboard.length+'</h2>'+onboard.map(card).join('') : '<div class="card empty-state">Нет подтверждённых заказов в машине</div>');
 }
 
 let mode = 'product';
@@ -35,7 +63,7 @@ const activeDriver = () => driverId() > 0 && canManageRoute() ? driverId() : 0;
 function el(id) { return document.getElementById(id); }
 function setStatus(text, error = false) {
   const node = el('cargo-status');
-  if (node) { node.textContent = text; node.classList.toggle('error', error); }
+  if (node) { node.textContent = text; node.classList?.toggle?.('error', error); }
 }
 
 function cargoQuery(id) {
