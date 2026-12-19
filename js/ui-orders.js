@@ -149,6 +149,12 @@ export async function loadOrders() {
   renderOrdersList();
 }
 
+function routeMessage(result, id, saved, success) {
+  if (!result.ok) return `⚠️ ${saved}. Не удалось обновить маршрут`;
+  if (!result.includedIds.includes(Number(id))) return `⚠️ ${saved}. В маршрут попали не все нужные точки`;
+  return success;
+}
+
 export async function addOrder() {
   const isPickup = state.currentTaskMode === 'pickup';
   const note = document.getElementById('ord-note').value.trim();
@@ -249,15 +255,15 @@ export async function addOrder() {
     // Маршрут уже идёт — сразу встраиваем новую задачу. Выполненные точки остаются на местах.
     let msg = 'Задача добавлена';
     if (inserted && inserted[0] && isOwnRoute()) {
-      await buildOptimalRoute({ auto: true });
-      msg = 'Задача добавлена в маршрут';
+      const result = await buildOptimalRoute({ auto: true });
+      msg = routeMessage(result, inserted[0].id, msg, 'Задача добавлена в маршрут');
     }
     if (urgentPromise) {
       const res = await urgentPromise;
       if (res.ok) {
         msg += ' · 🔥 водитель уведомлён';
       } else {
-        msg = '⚠️ Задача добавлена, но уведомление не ушло: ' + res.error;
+        msg += ' · ⚠️ Уведомление не ушло: ' + res.error;
         haptic('error');
       }
     }
@@ -589,8 +595,8 @@ export async function saveEditOrder() {
       Number(st.orderId) === id || (st.orderIds || []).map(Number).includes(id)
     );
     if (inRoute && isOwnRoute()) {
-      await buildOptimalRoute({ auto: true });
-      showToast('Задача изменена, маршрут обновлён');
+      const result = await buildOptimalRoute({ auto: true });
+      showToast(routeMessage(result, id, 'Задача изменена', 'Задача изменена, маршрут обновлён'));
     } else {
       showToast('Задача изменена');
     }
