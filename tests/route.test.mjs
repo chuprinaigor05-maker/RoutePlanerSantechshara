@@ -5,16 +5,24 @@ import { registerHooks } from 'node:module';
 
 const state = {};
 const alerts = [], toasts = [], writes = [], visits = [], visitDeletes = [];
-let failSave, remotePostponed;
+let failSave, remotePostponed, failStatus;
+const completionButton = { disabled: false };
 const fields = {};
-globalThis.document = { getElementById: id => fields[id] };
+globalThis.document = {
+  getElementById: id => fields[id],
+  querySelectorAll: () => [completionButton]
+};
 globalThis.window = {};
 globalThis.alert = msg => alerts.push(msg);
 globalThis.fetch = async () => ({ ok: true, json: async () => ({ routes: [{ duration: '60s' }] }) });
 
 async function sbRest(path, options = {}) {
   const body = options.body && JSON.parse(options.body);
-  if (path.startsWith('orders?id=eq.')) return null;
+  if (path.startsWith('orders?id=eq.')) {
+    if (failStatus) throw Error('offline');
+    if (body.status) writes.push({ ids: [Number(path.split('eq.')[1])], status: body.status });
+    return null;
+  }
   if (path === 'orders') return [{ ...body[0], id: 99 }];
   if (path.startsWith('orders?id=in.')) {
     const ids = path.match(/in\.\(([^)]+)\)/)[1].split(',').map(Number);
@@ -71,7 +79,8 @@ const toggle = i => route.toggleStepDone(i);
 
 beforeEach(() => {
   alerts.length = toasts.length = writes.length = visits.length = visitDeletes.length = 0;
-  failSave = remotePostponed = null;
+  failSave = remotePostponed = failStatus = null;
+  completionButton.disabled = false;
   for (const k of Object.keys(state)) delete state[k];
   Object.assign(state, {
     orders: [], ordersLoaded: true, currentUser: { telegram_id: 1 }, builtRouteSteps: [],
@@ -251,4 +260,72 @@ test('a task outside the current route still records and removes its visit', asy
   assert.equal(visitDeletes.length, 1);
   assert.match(visitDeletes[0], /order_ids=cs\.\{2\}/);
   assert.deepEqual(alerts, []);
+});
+
+test('two taps on the route create one status update and one visit', async () => {
+  state.orders.push(pickup(1));
+  await build();
+  await Promise.all([toggle(0), toggle(0)]);
+  assert.equal(writes.length, 1);
+  assert.equal(visits.length, 1);
+  assert.equal(steps()[0].done, true);
+  await Promise.all([toggle(0), toggle(0)]);
+  assert.equal(writes.length, 2);
+  assert.equal(visitDeletes.length, 1);
+});
+
+test('a second tap cannot undo a warehouse visit while it is saving', async () => {
+  state.orders.push(client(1));
+  await build();
+  await Promise.all([toggle(0), toggle(0)]);
+  assert.equal(steps()[0].done, true);
+  assert.equal(visits.length, 1);
+});
+
+test('completion from the list locks the route and the list until saved', async () => {
+  state.orders.push(pickup(1));
+  await build();
+  const first = toggleOrderDelivered(1, true);
+  const disabled = completionButton.disabled;
+  await Promise.all([first, toggle(0), toggleOrderDelivered(1, true)]);
+  assert.equal(writes.length, 1);
+  assert.equal(visits.length, 1);
+  assert.equal(disabled, true);
+  assert.equal(completionButton.disabled, false);
+  assert.equal(state.routeBusy, false);
+});
+
+test('outside-route completion unlocks after a failed PATCH and accepts a retry once', async () => {
+  state.orders.push(client(1));
+  failStatus = true;
+  await toggleOrderDelivered(1, true);
+  assert.match(alerts.at(-1), /offline/);
+  assert.equal(completionButton.disabled, false);
+  failStatus = false;
+  await Promise.all([toggleOrderDelivered(1, true), toggleOrderDelivered(1, true)]);
+  assert.equal(writes.length, 1);
+  assert.equal(visits.length, 1);
+});
+
+test('a fast double tap cannot complete the next stop after a redraw', async () => {
+  state.orders.push(client(1));
+  await build();
+  const tap = timeStamp => ({ timeStamp, detail: 1, clientX: 120, clientY: 340 });
+  await route.toggleStepDone(0, tap(1000));
+  await route.toggleStepDone(1, tap(1100));
+  assert.equal(steps()[1].done, false);
+  await route.toggleStepDone(1, tap(1500));
+  assert.equal(steps()[1].done, true);
+});
+
+test('a route rebuild and a completion cannot overwrite each other', async () => {
+  state.orders.push(pickup(1));
+  const pending = build();
+  await Promise.all([pending, toggleOrderDelivered(1, true)]);
+  assert.equal(writes.length, 0);
+  const saving = toggle(0);
+  const result = await build();
+  await saving;
+  assert.equal(result.ok, false);
+  assert.equal(steps()[0].done, true);
 });
