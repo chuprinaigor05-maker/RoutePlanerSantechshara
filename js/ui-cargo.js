@@ -93,7 +93,8 @@ function render(rows = cargoSnapshot) {
 
 export async function refreshCargo() {
   const id = activeDriver();
-  if (!el('screen-cargo')?.classList.contains('active') || !id) { cargoSnapshot = []; render([]); return; }
+  if (!id) { ++requestSeq; cargoSnapshot = []; render([]); return; }
+  if (!el('screen-cargo')?.classList.contains('active')) return;
   const seq = ++requestSeq;
   setStatus('Загрузка…');
   try {
@@ -102,6 +103,7 @@ export async function refreshCargo() {
     cargoSnapshot = rows || [];
     render();
     setStatus('Синхронизировано');
+    if (el('cargo-log')?.open) refreshLog();
   } catch (error) {
     if (seq !== requestSeq) return;
     setStatus('Не удалось загрузить груз: ' + error.message, true);
@@ -190,7 +192,29 @@ async function changeCargo(id, operation) {
 }
 
 export function setCargoView(value) { mode = value; render(); }
+async function refreshLog() {
+  const body = el('cargo-log-body');
+  const driver = activeDriver();
+  if (!body || !driver || !el('cargo-log').open) return;
+  const labels = {load:'Загрузка',deliver:'Доставка',return:'Возврат',adjust:'Корректировка',remove:'Списание'};
+  body.textContent = 'Загрузка…';
+  try {
+    const entries = await sbRest('cargo_movements?select=created_at,operation,actor_id,quantity_before,quantity_after,products(name,sku)&driver_id=eq.'+driver+'&order=created_at.desc&limit=50');
+    if (driver !== activeDriver()) return;
+    body.replaceChildren(...entries.map(m => {
+      const line = document.createElement('p');
+      line.textContent = [new Date(m.created_at).toLocaleString('ru-RU'),labels[m.operation] || m.operation,m.products?.name,m.products?.sku,m.quantity_before+' → '+m.quantity_after,'Исполнитель '+(m.actor_id || 'не указан')].filter(Boolean).join(' · ');
+      return line;
+    }));
+    if (!entries.length) body.textContent = 'Операций пока нет';
+  } catch { body.textContent = 'Не удалось получить историю. Откройте её повторно.'; }
+}
+
 export function initCargoMemory() {
+  el('cargo-log')?.addEventListener('toggle', refreshLog);
+  for (const field of ['cargo-sku','cargo-name']) el(field)?.addEventListener('input', () => {
+    el('cargo-product-id').value = '';
+  });
   const input = el('cargo-product-search');
   input?.addEventListener('input', () => { if(el('cargo-product-id').value) for(const f of ['product-id','sku','name']) el('cargo-'+f).value=''; clearTimeout(queryTimer); queryTimer = setTimeout(() => searchProducts(input.value), 350); });
   el('cargo-add-btn')?.addEventListener('click', addCargo);
