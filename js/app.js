@@ -40,8 +40,8 @@ import {
   deleteHistoryOrder, deleteHistoryClient, deleteHistoryVisit, clearWarehouseHistory
 } from './ui-history.js';
 import { signInWithTelegram } from './auth.js';
-import { refreshCargo, setCargoView, initCargoMemory } from './ui-cargo.js';
-import { initAdminCargo, refreshAdminCargo } from './ui-cargo-admin.js';
+import { refreshCargo, refreshAdminCargo, initCargoMemory } from './ui-cargo.js';
+import { refreshCargo as legacyCargo, setCargoView } from './ui-cargo-legacy.js';
 
 async function refreshAllSyncState() {
   await Promise.all([
@@ -164,7 +164,7 @@ setInterval(() => {
 }, 20000);
 
 initCargoMemory();
-initAdminCargo();
+document.getElementById('legacy').ontoggle = e => { if(e.target.open) legacyCargo(); };
 
 registerRouteCallbacks({
   onRedrawMap: drawRouteOnMapAndList,
