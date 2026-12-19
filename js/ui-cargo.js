@@ -116,6 +116,7 @@ async function searchProducts(value) {
   try {
     const encoded = encodeURIComponent('(sku.ilike.*' + q + '*,name.ilike.*' + q + '*)');
     const found = await sbRest('products?select=id,sku,name&is_active=eq.true&or=' + encoded + '&limit=8');
+    if (el("cargo-product-search").value.trim() !== q) return;
     box.innerHTML = (found || []).map(p => '<button type="button" class="cargo-suggestion" data-product-id="' + p.id + '">' + esc(p.sku || 'без артикула') + ' · ' + esc(p.name || 'без названия') + '</button>').join('') ||
       '<button type="button" class="cargo-suggestion cargo-create">＋ Создать товар «' + esc(q) + '»</button>';
     box.querySelectorAll('[data-product-id]').forEach(b => b.onclick = () => chooseProduct(found.find(p => String(p.id) === b.dataset.productId)));
@@ -142,18 +143,25 @@ function chooseProduct(product) {
   el('cargo-product-results').innerHTML = '';
 }
 
+let pendingLoad, loading = false;
 async function addCargo() {
+  if (loading) return;
   const id = activeDriver();
   const productId = Number(el('cargo-product-id')?.value);
   const quantity = Number(el('cargo-quantity')?.value || 1);
   if (!id || !productId || !Number.isFinite(quantity) || quantity <= 0) return setStatus('Выберите товар и положительное количество', true);
-  const key = crypto.randomUUID();
+  const args = {p_driver:id,p_product:productId,p_qty:quantity,p_order:Number(el('cargo-order').value)||null,p_warehouse:Number(el('cargo-warehouse').value)||null};
+  const signature = JSON.stringify(args);
+  if (pendingLoad?.signature !== signature) pendingLoad = {signature,key:crypto.randomUUID()};
+  loading = true;
+  el('cargo-add-btn').disabled = true;
   try {
-    const payload = [{ driver_id: id, product_id: productId, quantity, warehouse_id: Number(el('cargo-warehouse')?.value) || null, order_id: Number(el('cargo-order')?.value) || null }];
-    const rows = await sbRest('cargo_items', { method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify(payload) });
-    await sbRest('cargo_movements', { method: 'POST', body: JSON.stringify([{ idempotency_key: key, actor_id: id, driver_id: id, product_id: productId, operation: 'load', quantity_before: 0, quantity_after: quantity, quantity_delta: quantity, warehouse_id: payload[0].warehouse_id, order_id: payload[0].order_id }]) });
-    chooseProduct(null); el('cargo-quantity').value = 1; document.dispatchEvent(new CustomEvent('cargo-toast',{detail:'Товар добавлен в машину'})); await refreshCargo();
+    await sbRest('rpc/load_cargo_once',{method:'POST',body:JSON.stringify({...args,p_key:pendingLoad.key})});
+    pendingLoad = null;
+    for (const field of ['product-id','product-search','sku','name']) el('cargo-'+field).value = '';
+     el('cargo-quantity').value = 1; document.dispatchEvent(new CustomEvent('cargo-toast',{detail:'Товар добавлен в машину'})); await refreshCargo();
   } catch (error) { setStatus('Не удалось добавить товар: ' + error.message, true); }
+  finally { loading = false; el('cargo-add-btn').disabled = false; }
 }
 
 async function changeCargo(id, operation) {
@@ -184,7 +192,7 @@ async function changeCargo(id, operation) {
 export function setCargoView(value) { mode = value; render(); }
 export function initCargoMemory() {
   const input = el('cargo-product-search');
-  input?.addEventListener('input', () => { clearTimeout(queryTimer); queryTimer = setTimeout(() => searchProducts(input.value), 350); });
+  input?.addEventListener('input', () => { if(el('cargo-product-id').value) for(const f of ['product-id','sku','name']) el('cargo-'+f).value=''; clearTimeout(queryTimer); queryTimer = setTimeout(() => searchProducts(input.value), 350); });
   el('cargo-add-btn')?.addEventListener('click', addCargo);
   el('cargo-list')?.addEventListener('click', e => { const b = e.target.closest('[data-cargo-act]'); if (b) changeCargo(b.dataset.id, b.dataset.cargoAct); });
 }
