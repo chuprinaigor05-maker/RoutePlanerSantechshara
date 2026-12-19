@@ -40,7 +40,7 @@ import {
   deleteHistoryOrder, deleteHistoryClient, deleteHistoryVisit, clearWarehouseHistory
 } from './ui-history.js';
 import { signInWithTelegram } from './auth.js';
-import { refreshCargo, setCargoView } from './ui-cargo.js';
+import { refreshCargo, setCargoView, initCargoMemory } from './ui-cargo.js';
 
 async function refreshAllSyncState() {
   await Promise.all([
@@ -160,6 +160,8 @@ setInterval(() => {
     refreshCargo();
   }
 }, 20000);
+
+initCargoMemory();
 
 registerRouteCallbacks({
   onRedrawMap: drawRouteOnMapAndList,
