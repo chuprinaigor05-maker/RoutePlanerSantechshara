@@ -132,14 +132,25 @@ async function changeCargo(id, operation) {
   const row = cargoSnapshot.find(r => Number(r.id) === Number(id));
   if (!row || row._busy) return;
   row._busy = true;
-  const next = operation === 'minus' ? Number(row.quantity) - 1 : 0;
-  if (next < 0) { row._busy = false; return; }
-  const status = operation === 'deliver' ? 'delivered' : operation === 'return' ? 'returned' : next === 0 ? 'removed' : 'loaded';
+  const next = operation === 'minus' ? Number(row.quantity) - 1 : null;
+  if (next !== null && next < 0) { row._busy = false; return; }
+  const rpcOperation = operation === 'minus' ? 'adjust' : operation;
   try {
-    await sbRest('cargo_items?id=eq.' + id, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ quantity: next, status, updated_at: new Date().toISOString() }) });
-    await sbRest('cargo_movements', { method: 'POST', body: JSON.stringify([{ idempotency_key: crypto.randomUUID(), actor_id: driverId(), driver_id: driverId(), product_id: row.product_id, operation: operation === 'deliver' ? 'deliver' : operation === 'return' ? 'return' : 'adjust', quantity_before: row.quantity, quantity_after: next, quantity_delta: next - row.quantity, order_id: row.order_id, warehouse_id: row.warehouse_id }]) });
+    await sbRest('rpc/apply_cargo_operation', {
+      method: 'POST',
+      body: JSON.stringify({
+        p_idempotency_key: crypto.randomUUID(),
+        p_cargo_id: Number(id),
+        p_operation: rpcOperation,
+        p_quantity: next,
+        p_reason: operation === 'minus' ? 'Ручная корректировка' : null
+      })
+    });
     await refreshCargo();
-  } catch (error) { setStatus('Операция не выполнена: ' + error.message, true); row._busy = false; }
+  } catch (error) {
+    setStatus('Операция не выполнена: ' + error.message, true);
+    row._busy = false;
+  }
 }
 
 export function setCargoView(value) { mode = value; render(); }
