@@ -16,3 +16,22 @@ jobs:
 
       - run: npm install --no-save --ignore-scripts --no-audit playwright-core@1.51.1
       - run: node tests/cargo-browser.mjs
+
+  inventory:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: cargo_fixture
+          POSTGRES_PASSWORD: fixture
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 15
+    env:
+      PGHOST: localhost
+      PGDATABASE: cargo_fixture
+      PGUSER: postgres
+      PGPASSWORD: fixture
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash tests/cargo-ci.sh
