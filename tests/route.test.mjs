@@ -329,3 +329,65 @@ test('a route rebuild and a completion cannot overwrite each other', async () =>
   assert.equal(result.ok, false);
   assert.equal(steps()[0].done, true);
 });
+
+const minute = 60_000;
+const start = Date.parse('2026-12-19T08:00:00Z');
+
+test('manual rebuild before stop one preserves the original start in storage', async t => {
+  t.mock.method(Date, 'now', () => start);
+  state.orders.push(client(1));
+  await build();
+  Date.now.mock.mockImplementation(() => start + 12 * minute);
+  await route.buildOptimalRoute();
+  assert.equal(state.driverLocations[0].route_data.startedAt, start);
+  assert.equal(state.routeStartedAt, start);
+});
+
+test('auto rebuild on arrival keeps drive and onsite time across a reload', async t => {
+  t.mock.method(Date, 'now', () => start);
+  state.orders.push(client(1));
+  await build();
+  steps()[0].arrivedAt = start + 15 * minute;
+  state.orders.push(client(2));
+  Date.now.mock.mockImplementation(() => start + 18 * minute);
+  await build();
+  route.resetLocalRoute();
+  route.hydrateSharedRouteFromDrivers();
+  Date.now.mock.mockImplementation(() => start + 20 * minute);
+  await toggle(0);
+  assert.deepEqual(route.stepTiming(0), {
+    isFirst: true, total: 20 * minute, drive: 15 * minute, onsite: 5 * minute
+  });
+  assert.equal(visits[0].drive_min, 15);
+  assert.equal(visits[0].onsite_min, 5);
+});
+
+test('same stops with a new cloud start replace the previous timer', async () => {
+  state.orders.push(client(1));
+  await build();
+  const saved = state.driverLocations[0].route_data;
+  saved.startedAt = start;
+  route.hydrateSharedRouteFromDrivers();
+  saved.startedAt = start + minute;
+  route.hydrateSharedRouteFromDrivers();
+  assert.equal(state.routeStartedAt, start + minute);
+});
+
+for (const reason of ['different driver', 'previous day', 'finished route']) {
+  test('a fresh route resets the start and arrival after ' + reason, async t => {
+    t.mock.method(Date, 'now', () => start);
+    state.orders.push(client(1));
+    await build();
+    steps()[0].arrivedAt = start + minute;
+    if (reason === 'different driver') state.routeOwnerId = 2;
+    if (reason === 'previous day') state.activeRouteDate = '2026-12-18';
+    if (reason === 'finished route') {
+      globalThis.confirm = () => true;
+      try { await route.finishMyRoute(); } finally { delete globalThis.confirm; }
+    }
+    Date.now.mock.mockImplementation(() => start + 30 * minute);
+    await build();
+    assert.equal(state.routeStartedAt, start + 30 * minute);
+    assert.equal(steps()[0].arrivedAt, undefined);
+  });
+}
