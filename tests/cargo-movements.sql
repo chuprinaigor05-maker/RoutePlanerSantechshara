@@ -15,12 +15,18 @@ if (select quantity from cargo_items where id=c)<>1 then raise exception 'partia
 perform cargo_v371(jsonb_build_object('key',gen_random_uuid(),'op','undo','movement',v));
 if (select quantity from cargo_items where id=c)<>2 then raise exception 'undo';end if;
 v:=cargo_v371(jsonb_build_object('key',gen_random_uuid(),'op','transfer','cargo',c,'target',-371002));
+if not exists(select from cargo_items where id=c and driver_id=-371002 and quantity=2) then raise exception 'driver_id=-371002 and quantity=2';end if;
 perform cargo_v371(jsonb_build_object('key',gen_random_uuid(),'op','undo','movement',v));
 perform cargo_v371(jsonb_build_object('key',gen_random_uuid(),'op','remove','cargo',c,'qty',1));
+if not exists(select from cargo_items where id=c and quantity=1) then raise exception 'quantity=1';end if;
 perform cargo_v371(jsonb_build_object('key',gen_random_uuid(),'op','adjust','cargo',c,'qty',3));
+if not exists(select from cargo_items where id=c and quantity=3) then raise exception 'quantity=3';end if;
 perform cargo_v371(jsonb_build_object('key',gen_random_uuid(),'op','archive','product',q,'active',false));
+if not exists(select from products where id=q and is_active=false) then raise exception 'active false';end if;
 perform cargo_v371(jsonb_build_object('key',gen_random_uuid(),'op','archive','product',q,'active',true));
+if not exists(select from products where id=q and is_active=true) then raise exception 'active true';end if;
 perform cargo_v371(jsonb_build_object('key',gen_random_uuid(),'op','merge','product',p,'target',q));
+if not exists(select from cargo_items where id=c and product_id=q and quantity=3) then raise exception 'product_id=q and quantity=3';end if;
 update orders set status='delivered' where id=-371002;
 update orders set status='delivered' where id=-371002;
 if (select quantity from cargo_items where id=c)<>0 or (select count(*) from cargo_movements where product_id=q and operation='deliver')<>1 then raise exception 'auto';end if;
