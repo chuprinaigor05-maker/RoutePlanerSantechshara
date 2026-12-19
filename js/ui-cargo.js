@@ -1,174 +1,190 @@
-import { state, sbRest, canManageRoute, getToday, isPickupOnlyTask, isPostponed } from './state.js';
+import { state, sbRest, canManageRoute, getToday } from './state.js';
 import { esc } from './utils.js';
 
-// Один заказ может занимать несколько складских точек, а одна точка — несколько заказов.
-// Берём только отметки водителя за текущую дату. История остаётся после завершения маршрута.
 export function cargoLoads(visits, driverId, day) {
   const loads = new Map();
-  function add(orderIds, warehouseId, name) {
-    const wh = Number(warehouseId);
-    if (!Number.isSafeInteger(wh) || wh <= 0 || !Array.isArray(orderIds)) return;
-    for (const id of orderIds.map(Number)) {
+  const add = (ids, wh, name) => {
+    const warehouse = Number(wh);
+    if (!Number.isSafeInteger(warehouse) || warehouse <= 0 || !Array.isArray(ids)) return;
+    for (const raw of ids) {
+      const id = Number(raw);
       if (!Number.isSafeInteger(id) || id <= 0) continue;
       if (!loads.has(id)) loads.set(id, new Map());
-      loads.get(id).set(wh, name || loads.get(id).get(wh));
+      loads.get(id).set(warehouse, name || loads.get(id).get(warehouse));
     }
-  }
-  for (const v of visits) {
-    if (v.kind === 'warehouse' && v.visit_date === day && Number(v.driver_id) === driverId) {
-      add(v.order_ids, v.warehouse_id, v.warehouse_name);
-    }
-  }
-  // Если запись визита не удалась, используем также выполненные точки своего маршрута.
-  if (state.activeRouteDate === day && Number(state.routeOwnerId) === driverId) {
-    for (const s of state.builtRouteSteps) {
-      if (s.done && s.type === 'warehouse') add(s.orderIds || [s.orderId], s.warehouseId);
-    }
+  };
+  for (const v of visits || []) if (v.kind === 'warehouse' && v.visit_date === day && Number(v.driver_id) === Number(driverId)) add(v.order_ids, v.warehouse_id, v.warehouse_name);
+  if (state.activeRouteDate === day && Number(state.routeOwnerId) === Number(driverId)) {
+    for (const s of state.builtRouteSteps || []) if (s.done && s.type === 'warehouse') add(s.orderIds || [s.orderId], s.warehouseId);
   }
   return loads;
 }
-
 export function cargoRows(loads, orders) {
-  const byId = new Map(orders.map(o => [Number(o.id), o]));
-  const names = new Map(state.warehouses.map(w => [Number(w.id), w.name]));
+  const byId = new Map((orders || []).map(o => [Number(o.id), o]));
+  const names = new Map((state.warehouses || []).map(w => [Number(w.id), w.name]));
   const rows = [];
   for (const [id, loaded] of loads) {
     const o = byId.get(id);
-    const pickup = isPickupOnlyTask(o);
-    const tomorrow = pickup && !o.np_send;
-    // «Забор на завтра» выполнен при загрузке. Другие задачи закрываются при выдаче.
-    if (o?.status === 'delivered' && !tomorrow) continue;
+    const pickup = o && (o.address === '__WAREHOUSE_PICKUP__' || String(o.address || '').startsWith('📦 Забор со склада'));
     const required = [...new Set((o?.warehouse_ids || []).map(Number))];
+    const warehouses = [...loaded].map(([wh, name]) => ({ id: wh, name: names.get(wh) || name || 'Склад №' + wh }));
     const missing = required.filter(wh => !loaded.has(wh));
-    const warehouses = [...loaded].map(([wh, name]) => ({
-      id: wh, name: names.get(wh) || name || 'Склад №' + wh
-    }));
     let check = '';
     if (!o) check = 'Задача недоступна';
     else if (o.status === 'cancelled' || o.problem === 'refused') check = 'Отказ клиента';
     else if (o.archived_at) check = 'Задача в архиве';
-    else if (isPostponed(o)) check = 'Доставка перенесена';
+    else if (o.postponed_until && String(o.postponed_until) > String(getToday())) check = 'Доставка перенесена';
     else if (warehouses.some(w => !required.includes(w.id))) check = 'Изменились склады';
-    rows.push({
-      id, warehouses, check, note: o?.note || '',
-      type: !o ? 'Без данных' : tomorrow ? 'На завтра' : pickup ? 'Новая почта' : 'Доставка',
-      destination: pickup ? '' : [o?.client_name, o?.address].filter(Boolean).join(' · '),
-      missing: missing.map(wh => names.get(wh) || 'Склад №' + wh)
-    });
+    rows.push({ id, warehouses, check, note: o?.note || '', type: pickup && !o.np_send ? 'На завтра' : pickup ? 'Новая почта' : 'Доставка', destination: pickup ? '' : [o?.client_name, o?.address].filter(Boolean).join(' · '), missing: missing.map(wh => names.get(wh) || 'Склад №' + wh) });
   }
   return rows;
 }
-
-function orderHtml(row, showWarehouses) {
-  const { id, type, destination, note, check, warehouses, missing } = row;
-  return `<article class="cargo-order">
-    <div class="cargo-line"><strong>Заказ №${id}</strong><span class="tag tag-blue">${esc(type)}</span></div>
-    ${destination ? `<div class="cargo-destination">${esc(destination)}</div>` : ''}
-    ${note ? `<div class="cargo-note">${esc(note)}</div>` : ''}
-    ${showWarehouses ? `<div class="cargo-source">Забрано · ${esc(warehouses.map(w => w.name).join(', '))}</div>` : ''}
-    ${missing.length && !check ? `<div class="cargo-warning">Осталось забрать · ${esc(missing.join(', '))}</div>` : ''}
-    ${check ? `<div class="cargo-warning">${esc(check)} · проверь груз</div>` : ''}
-  </article>`;
-}
-
 export function cargoHtml(rows, byWarehouse) {
   const onboard = rows.filter(r => !r.check);
   const review = rows.filter(r => r.check);
   const groups = new Map();
-  for (const row of onboard) {
-    for (const w of row.warehouses) {
-      if (!groups.has(w.id)) groups.set(w.id, { name: w.name, orders: [] });
-      groups.get(w.id).orders.push(row);
-    }
+  for (const row of onboard) for (const w of row.warehouses) {
+    if (!groups.has(w.id)) groups.set(w.id, { name: w.name, orders: [] });
+    groups.get(w.id).orders.push(row);
   }
-  const counts = [
-    [onboard.length, 'Заказов'], [groups.size, 'Складов'], [review.length, 'Проверить']
-  ];
-  const summary = `<div class="card cargo-counts">${counts.map(([n, label]) =>
-    `<div><strong>${n}</strong>${label}</div>`).join('')}</div>`;
-  const cards = list => list.map(r => `<div class="card">${orderHtml(r, true)}</div>`).join('');
-  const warning = review.length ? `<h2 class="cargo-heading">Проверить · ${review.length}</h2>${cards(review)}` : '';
-  const content = byWarehouse
-    ? [...groups.values()].map(g => `<section class="card"><h3 class="cargo-line">${esc(g.name)}
-        <span class="tag">${g.orders.length}</span></h3>${g.orders.map(r => orderHtml(r, false)).join('')}</section>`).join('')
-    : cards(onboard);
-  return summary + warning + (onboard.length
-    ? `<h2 class="cargo-heading">В машине · ${onboard.length}</h2>${content}`
-    : '<div class="card empty-state">Нет подтверждённых заказов в машине</div>');
+  const summary = '<div class="card cargo-counts">' + [[onboard.length,'Заказов'],[groups.size,'Складов'],[review.length,'Проверить']].map(([n,l]) => '<div><strong>'+n+'</strong>'+l+'</div>').join('') + '</div>';
+  const card = r => '<div class="card"><article class="cargo-order"><strong>Заказ №'+esc(r.id)+'</strong>'+ (r.note ? esc(r.note) : '') + r.warehouses.map(w => esc(w.name)).join('') + '</article></div>';
+  return summary + (review.length ? '<h2>Проверить · '+review.length+'</h2>'+review.map(card).join('') : '') + (onboard.length ? '<h2>В машине · '+onboard.length+'</h2>'+onboard.map(card).join('') : '<div class="card empty-state">Нет подтверждённых заказов в машине</div>');
 }
 
-async function readCargo(driverId, day) {
-  const visits = [];
-  const query = 'point_visits?select=driver_id,visit_date,kind,order_ids,warehouse_id,warehouse_name' +
-    `&driver_id=eq.${driverId}&visit_date=eq.${day}&kind=eq.warehouse&order=id.asc`;
-  for (let offset = 0; ; offset += 100) {
-    const page = await sbRest(query + '&limit=100&offset=' + offset);
-    visits.push(...page);
-    if (page.length < 100) break;
-  }
-  const loads = cargoLoads(visits, driverId, day);
-  const ids = [...loads.keys()];
-  const orders = [];
-  // Читаем также архивные заказы: после отказа груз может остаться в машине.
-  for (let i = 0; i < ids.length; i += 50) {
-    const fields = 'id,status,archived_at,problem,postponed_until,warehouse_ids,client_name,address,note,np_send';
-    orders.push(...await sbRest(`orders?select=${fields}&id=in.(${ids.slice(i, i + 50).join(',')})`));
-  }
-  return cargoRows(loads, orders);
+let mode = 'product';
+let queryTimer;
+let requestSeq = 0;
+let cargoSnapshot = [];
+
+const driverId = () => Number(state.currentUser?.telegram_id);
+const activeDriver = () => driverId() > 0 && canManageRoute() ? driverId() : 0;
+
+function el(id) { return document.getElementById(id); }
+function setStatus(text, error = false) {
+  const node = el('cargo-status');
+  if (node) { node.textContent = text; node.classList?.toggle?.('error', error); }
 }
 
-let byWarehouse = false;
-let request = 0;
-let snapshot = null;
-
-function renderCargo() {
-  const list = document.getElementById('cargo-list');
-  if (!list || !snapshot) return;
-  if (!canManageRoute() || snapshot.driverId !== Number(state.currentUser?.telegram_id) || snapshot.day !== getToday()) {
-    list.innerHTML = '';
-    return;
-  }
-  list.innerHTML = cargoHtml(snapshot.rows, byWarehouse);
+function cargoQuery(id) {
+  return 'cargo_items?select=id,product_id,quantity,warehouse_id,order_id,status,loaded_at,products(id,sku,name),warehouses(id,name),orders(id,note,address)&driver_id=eq.' + id + '&status=eq.loaded&order=updated_at.desc';
 }
 
-export function setCargoView(view) {
-  byWarehouse = view === 'warehouse';
-  document.querySelectorAll('[data-act="cargoView"]').forEach(b =>
-    b.setAttribute('aria-pressed', String((b.dataset.view === 'warehouse') === byWarehouse)));
-  renderCargo();
+function rowHtml(row) {
+  const p = row.products || {};
+  const warehouse = row.warehouses?.name || 'Без склада';
+  const order = row.orders?.id ? 'Заказ №' + row.orders.id : 'Без заказа';
+  return '<article class="cargo-product card" data-cargo-id="' + row.id + '">' +
+    '<div class="cargo-line"><strong>' + esc(p.name || 'Без названия') + '</strong><span class="tag tag-blue">' + esc(p.sku || 'без артикула') + '</span></div>' +
+    '<div class="cargo-meta">' + esc(String(row.quantity)) + ' шт · ' + esc(warehouse) + ' · ' + esc(order) + '</div>' +
+    '<div class="cargo-meta muted">' + new Date(row.loaded_at).toLocaleString('ru-RU') + '</div>' +
+    '<div class="cargo-actions"><button type="button" data-cargo-act="minus" data-id="' + row.id + '">−1</button><button type="button" data-cargo-act="deliver" data-id="' + row.id + '">Доставлено</button><button type="button" data-cargo-act="return" data-id="' + row.id + '">Вернуть</button></div>' +
+    '</article>';
+}
+
+function render(rows = cargoSnapshot) {
+  const list = el('cargo-list');
+  if (!list) return;
+  const total = rows.reduce((n, r) => n + Number(r.quantity || 0), 0);
+  const products = new Set(rows.map(r => r.product_id)).size;
+  list.innerHTML = '<div class="card cargo-counts"><div><strong>' + total + '</strong>единиц</div><div><strong>' + products + '</strong>позиций</div><div><strong>' + rows.length + '</strong>строк</div></div>' +
+    (rows.length ? rows.map(rowHtml).join('') : '<div class="card empty-state">В машине пока нет товаров</div>');
 }
 
 export async function refreshCargo() {
-  const screen = document.getElementById('screen-cargo');
-  const driverId = Number(state.currentUser?.telegram_id);
-  if (!screen?.classList.contains('active')) return;
-  if (!canManageRoute() || !driverId) {
-    ++request;
-    snapshot = null;
-    document.getElementById('cargo-list').innerHTML = '';
-    document.getElementById('cargo-status').textContent = '';
-    return;
-  }
-  const day = getToday();
-  const seq = ++request;
-  const status = document.getElementById('cargo-status');
-  const list = document.getElementById('cargo-list');
-  if (snapshot?.driverId !== driverId || snapshot.day !== day) {
-    list.innerHTML = '';
-    snapshot = null;
-  }
-  status.textContent = 'Обновляю…';
+  const id = activeDriver();
+  if (!el('screen-cargo')?.classList.contains('active') || !id) { cargoSnapshot = []; render([]); return; }
+  const seq = ++requestSeq;
+  setStatus('Загрузка…');
   try {
-    const rows = await readCargo(driverId, day);
-    if (seq !== request || Number(state.currentUser?.telegram_id) !== driverId || !canManageRoute()) return;
-    if (day !== getToday()) return refreshCargo();
-    const time = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
-    snapshot = { driverId, day, rows, time };
-    renderCargo();
-    status.textContent = 'Обновлено в ' + time;
-  } catch (err) {
-    if (seq !== request) return;
-    console.warn('Не удалось обновить груз', err);
-    status.textContent = snapshot ? 'Нет обновления. Данные за ' + snapshot.time : 'Не удалось загрузить груз. Повтори попытку.';
+    const rows = await sbRest(cargoQuery(id));
+    if (seq !== requestSeq) return;
+    cargoSnapshot = rows || [];
+    render();
+    setStatus('Синхронизировано');
+  } catch (error) {
+    if (seq !== requestSeq) return;
+    setStatus('Не удалось загрузить груз: ' + error.message, true);
   }
+}
+
+async function searchProducts(value) {
+  const q = value.trim();
+  const box = el('cargo-product-results');
+  if (!box) return;
+  if (!q) { box.innerHTML = ''; return; }
+  try {
+    const encoded = encodeURIComponent('(sku.ilike.*' + q + '*,name.ilike.*' + q + '*)');
+    const found = await sbRest('products?select=id,sku,name&is_active=eq.true&or=' + encoded + '&limit=8');
+    box.innerHTML = (found || []).map(p => '<button type="button" class="cargo-suggestion" data-product-id="' + p.id + '">' + esc(p.sku || 'без артикула') + ' · ' + esc(p.name || 'без названия') + '</button>').join('') ||
+      '<button type="button" class="cargo-suggestion cargo-create">＋ Создать товар «' + esc(q) + '»</button>';
+    box.querySelectorAll('[data-product-id]').forEach(b => b.onclick = () => chooseProduct(found.find(p => String(p.id) === b.dataset.productId)));
+    box.querySelector('.cargo-create')?.addEventListener('click', () => createProduct(q));
+  } catch (error) { setStatus('Поиск недоступен: ' + error.message, true); }
+}
+
+async function createProduct(value) {
+  const sku = el('cargo-sku')?.value.trim() || '';
+  const name = el('cargo-name')?.value.trim() || value;
+  if (!sku && !name) return setStatus('Укажите артикул или название', true);
+  try {
+    const rows = await sbRest('products', { method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify([{ sku: sku || null, name: name || null, created_by: driverId() }]) });
+    chooseProduct(rows?.[0]);
+    document.dispatchEvent(new CustomEvent('cargo-toast',{detail:'Товар создан'}));
+  } catch (error) { setStatus('Товар уже существует или недоступен: ' + error.message, true); }
+}
+
+function chooseProduct(product) {
+  if (!product) return;
+  el('cargo-product-id').value = product.id;
+  el('cargo-name').value = product.name || '';
+  el('cargo-sku').value = product.sku || '';
+  el('cargo-product-results').innerHTML = '';
+}
+
+async function addCargo() {
+  const id = activeDriver();
+  const productId = Number(el('cargo-product-id')?.value);
+  const quantity = Number(el('cargo-quantity')?.value || 1);
+  if (!id || !productId || !Number.isFinite(quantity) || quantity <= 0) return setStatus('Выберите товар и положительное количество', true);
+  const key = crypto.randomUUID();
+  try {
+    const payload = [{ driver_id: id, product_id: productId, quantity, warehouse_id: Number(el('cargo-warehouse')?.value) || null, order_id: Number(el('cargo-order')?.value) || null }];
+    const rows = await sbRest('cargo_items', { method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify(payload) });
+    await sbRest('cargo_movements', { method: 'POST', body: JSON.stringify([{ idempotency_key: key, actor_id: id, driver_id: id, product_id: productId, operation: 'load', quantity_before: 0, quantity_after: quantity, quantity_delta: quantity, warehouse_id: payload[0].warehouse_id, order_id: payload[0].order_id }]) });
+    chooseProduct(null); el('cargo-quantity').value = 1; document.dispatchEvent(new CustomEvent('cargo-toast',{detail:'Товар добавлен в машину'})); await refreshCargo();
+  } catch (error) { setStatus('Не удалось добавить товар: ' + error.message, true); }
+}
+
+async function changeCargo(id, operation) {
+  const row = cargoSnapshot.find(r => Number(r.id) === Number(id));
+  if (!row || row._busy) return;
+  row._busy = true;
+  const next = operation === 'minus' ? Number(row.quantity) - 1 : null;
+  if (next !== null && next < 0) { row._busy = false; return; }
+  const rpcOperation = operation === 'minus' ? 'adjust' : operation;
+  try {
+    await sbRest('rpc/apply_cargo_operation', {
+      method: 'POST',
+      body: JSON.stringify({
+        p_idempotency_key: crypto.randomUUID(),
+        p_cargo_id: Number(id),
+        p_operation: rpcOperation,
+        p_quantity: next,
+        p_reason: operation === 'minus' ? 'Ручная корректировка' : null
+      })
+    });
+    await refreshCargo();
+  } catch (error) {
+    setStatus('Операция не выполнена: ' + error.message, true);
+    row._busy = false;
+  }
+}
+
+export function setCargoView(value) { mode = value; render(); }
+export function initCargoMemory() {
+  const input = el('cargo-product-search');
+  input?.addEventListener('input', () => { clearTimeout(queryTimer); queryTimer = setTimeout(() => searchProducts(input.value), 350); });
+  el('cargo-add-btn')?.addEventListener('click', addCargo);
+  el('cargo-list')?.addEventListener('click', e => { const b = e.target.closest('[data-cargo-act]'); if (b) changeCargo(b.dataset.id, b.dataset.cargoAct); });
 }

@@ -6,7 +6,7 @@
   <title>Доставки</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <script>window.initGoogleMap = window.initGoogleMap || function() {};</script>
-  <link rel="stylesheet" href="./css/style.css?v=370">
+  <link rel="stylesheet" href="./css/style.css?v=371">
 </head>
 <body>
 
@@ -80,16 +80,29 @@
   <div class="screen" id="screen-cargo">
     <div class="scroll-area">
       <div class="section-head">
-        <h1 class="section-title">Мой груз за сегодня</h1>
+        <h1 class="section-title">В машине</h1>
         <button type="button" class="link-btn" data-act="cargoRefresh">Обновить</button>
       </div>
-      <div class="cargo-switch" role="group" aria-label="Группировка груза">
-        <button type="button" data-act="cargoView" data-view="order" aria-pressed="true">По заказам</button>
-        <button type="button" data-act="cargoView" data-view="warehouse" aria-pressed="false">По складам</button>
+      <div class="card cargo-editor">
+        <div class="input-group">
+          <label>Поиск товара по артикулу или названию</label>
+          <input type="search" id="cargo-product-search" autocomplete="off" placeholder="Начните вводить…">
+          <div id="cargo-product-results" class="cargo-suggestions"></div>
+        </div>
+        <input type="hidden" id="cargo-product-id">
+        <div class="coords-row">
+          <input type="text" id="cargo-sku" placeholder="Артикул">
+          <input type="text" id="cargo-name" placeholder="Название">
+        </div>
+        <div class="coords-row">
+          <input type="number" id="cargo-quantity" min="0.001" step="0.001" value="1" placeholder="Количество">
+          <input type="number" id="cargo-order" min="1" placeholder="Заказ №">
+          <input type="number" id="cargo-warehouse" min="1" placeholder="Склад №">
+        </div>
+        <button type="button" class="btn btn-primary" id="cargo-add-btn">Добавить товар</button>
       </div>
       <div id="cargo-status" role="status" class="small muted"></div>
       <div id="cargo-list"></div>
-      <p class="small muted cargo-help">Список по твоим отметкам за сегодня. Заказ с нескольких складов считается один раз. Заборы на завтра видны до конца дня.</p>
     </div>
   </div>
 
@@ -200,6 +213,10 @@
   <!-- ЭКРАН 4: АДМИН -->
   <div class="screen" id="screen-admin">
     <div class="scroll-area">
+      <div class="section-head"><span class="section-title">Весь груз</span><button type="button" class="link-btn" id="admin-cargo-refresh">Обновить</button></div>
+      <div class="search-box"><input type="search" id="admin-cargo-search" placeholder="🔍 Товар, артикул, водитель или заказ"></div>
+      <div id="admin-cargo-status" class="small muted"></div>
+      <div id="admin-cargo-list"></div>
       <div class="section-head"><span class="section-title">Машины онлайн</span></div>
       <div class="card" id="admin-live-drivers"></div>
 
@@ -484,23 +501,23 @@
   <script type="importmap">
   {
     "imports": {
-      "./js/app.js": "./js/app.js?v=370",
-      "./js/auth.js": "./js/auth.js?v=370",
-      "./js/eta.js": "./js/eta.js?v=370",
-      "./js/problems.js": "./js/problems.js?v=370",
-      "./js/config.js": "./js/config.js?v=370",
-      "./js/geo.js": "./js/geo.js?v=370",
-      "./js/gps.js": "./js/gps.js?v=370",
-      "./js/notify.js": "./js/notify.js?v=370",
-      "./js/route.js": "./js/route.js?v=370",
-      "./js/state.js": "./js/state.js?v=370",
-      "./js/ui-admin.js": "./js/ui-admin.js?v=370",
-      "./js/ui-cargo.js": "./js/ui-cargo.js?v=370",
-      "./js/ui-history.js": "./js/ui-history.js?v=370",
-      "./js/ui-map.js": "./js/ui-map.js?v=370",
-      "./js/ui-orders.js": "./js/ui-orders.js?v=370",
-      "./js/ui-warehouses.js": "./js/ui-warehouses.js?v=370",
-      "./js/utils.js": "./js/utils.js?v=370"
+      "./js/app.js": "./js/app.js?v=371",
+      "./js/auth.js": "./js/auth.js?v=371",
+      "./js/eta.js": "./js/eta.js?v=371",
+      "./js/problems.js": "./js/problems.js?v=371",
+      "./js/config.js": "./js/config.js?v=371",
+      "./js/geo.js": "./js/geo.js?v=371",
+      "./js/gps.js": "./js/gps.js?v=371",
+      "./js/notify.js": "./js/notify.js?v=371",
+      "./js/route.js": "./js/route.js?v=371",
+      "./js/state.js": "./js/state.js?v=371",
+      "./js/ui-admin.js": "./js/ui-admin.js?v=371",
+      "./js/ui-cargo.js": "./js/ui-cargo.js?v=371",
+      "./js/ui-history.js": "./js/ui-history.js?v=371",
+      "./js/ui-map.js": "./js/ui-map.js?v=371",
+      "./js/ui-orders.js": "./js/ui-orders.js?v=371",
+      "./js/ui-warehouses.js": "./js/ui-warehouses.js?v=371",
+      "./js/utils.js": "./js/utils.js?v=371"
     }
   }
   </script>
