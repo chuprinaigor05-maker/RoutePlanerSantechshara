@@ -41,6 +41,7 @@ import {
 } from './ui-history.js';
 import { signInWithTelegram } from './auth.js';
 import { refreshCargo, setCargoView, initCargoMemory } from './ui-cargo.js';
+import { initAdminCargo, refreshAdminCargo } from './ui-cargo-admin.js';
 
 async function refreshAllSyncState() {
   await Promise.all([
@@ -69,6 +70,7 @@ function switchTab(tab) {
   }
   if (tab === 'history') loadHistory(); // архив грузим только по требованию
   if (tab === 'cargo') refreshCargo();
+  if (tab === 'admin') refreshAdminCargo();
   refreshAllSyncState().catch(err => console.warn('Синхронизация не удалась:', err));
 }
 
@@ -162,6 +164,7 @@ setInterval(() => {
 }, 20000);
 
 initCargoMemory();
+initAdminCargo();
 
 registerRouteCallbacks({
   onRedrawMap: drawRouteOnMapAndList,
