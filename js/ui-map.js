@@ -480,7 +480,7 @@ function applyLegMinutes(valid, legsMin) {
 
 export async function drawRouteOnMapAndList(startPos, steps, fitMap = true) {
   clearRouteOverlays();
-  const valid = steps.filter(s => isValidLatLng(s.lat, s.lng));
+  const valid = [];
   const bounds = state.gmap ? new google.maps.LatLngBounds() : null;
 
   if (state.gmap) {
@@ -500,7 +500,10 @@ export async function drawRouteOnMapAndList(startPos, steps, fitMap = true) {
     state.gRouteOverlays.push(startMarker);
   }
 
-  valid.forEach((st, idx) => {
+  // Номер берём из полного списка, даже если у предыдущей точки нет координат.
+  steps.forEach((st, idx) => {
+    if (!isValidLatLng(st.lat, st.lng)) return;
+    valid.push(st);
     if (!state.gmap) return;
     const pos = { lat: st.lat, lng: st.lng };
     bounds.extend(pos);
