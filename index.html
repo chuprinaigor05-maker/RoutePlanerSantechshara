@@ -6,7 +6,7 @@
   <title>Доставки</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <script>window.initGoogleMap = window.initGoogleMap || function() {};</script>
-  <link rel="stylesheet" href="./css/style.css?v=371.3">
+  <link rel="stylesheet" href="./css/style.css?v=371.4">
   <style>
     .cargo-actions,.cargo-line {display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}
     .cargo-line {justify-content:space-between;overflow-wrap:anywhere}
@@ -18,9 +18,18 @@
     #cargo-add-btn {margin-top:12px}
     #cargo-log {margin:14px 0;overflow-wrap:anywhere}
     #cargo-log p {font-size:14px;padding:8px 0;border-bottom:1px solid #8884}
+    #cargo-dialog{width:min(94vw,420px);max-height:85vh;border:0;border-radius:18px;background:var(--tg-theme-bg-color,#fff);color:var(--tg-theme-text-color,#222);overflow:auto;padding:16px;overflow-wrap:anywhere}
+    #cargo-dialog::backdrop{background:#0006}
+    #cargo-dialog input,#cargo-dialog select,#screen-cargo select,#fleet-driver,#cargo-search{display:block;width:100%;padding:10px;margin:6px 0;min-height:44px;border-radius:12px;color:inherit;border:1px solid #8885;background:var(--tg-theme-secondary-bg-color,#eee)}
+    #cargo-dialog [hidden]{display:none}
+    .cargo-product,.cargo-actions button{overflow-wrap:anywhere;max-width:100%}
+    #cargo-dialog form{position:sticky;top:0;text-align:right}
+    #cargo-dialog form button{min-height:44px;padding:8px;border:0;border-radius:12px}
+    #cargo-list h4{margin:12px 4px}
   </style>
 </head>
 <body>
+  <dialog id="cargo-dialog"><form method="dialog"><button>Закрыть ✕</button></form><div id="cargo-panel"></div></dialog>
 
   <!-- ВЕРХНЯЯ ПАНЕЛЬ -->
   <header class="topbar">
@@ -95,7 +104,9 @@
         <h1 class="section-title">В машине</h1>
         <button type="button" class="link-btn" data-act="cargoRefresh">Обновить</button>
       </div>
+      <div class="cargo-actions"><strong id="cargo-owner"></strong><button data-do="own">Моя машина</button><button data-do="history">Журнал</button></div>
       <div class="card cargo-editor">
+        <div id="pickup-orders" class="cargo-actions"></div>
         <div class="input-group">
           <label>Поиск товара по артикулу или названию</label>
           <input type="search" id="cargo-product-search" autocomplete="off" placeholder="Начните вводить…">
@@ -111,10 +122,15 @@
           <input type="number" id="cargo-order" min="1" placeholder="Заказ №">
           <input type="number" id="cargo-warehouse" min="1" placeholder="Склад №">
         </div>
-        <button type="button" class="btn btn-primary" id="cargo-add-btn">Добавить товар</button>
+        <button type="button" class="btn btn-primary" id="cargo-add-btn" data-do="add">Добавить товар</button>
       </div>
       <div id="cargo-status" role="status" class="small muted"></div>
-      <div id="cargo-list"></div><details id="cargo-log"><summary>История операций · последние 50</summary><div id="cargo-log-body"></div></details>
+      <input id="cargo-search" placeholder="Найти в машине">
+      <select id="cargo-mode"><option value="product">По товарам</option><option value="order">По заказам</option><option value="warehouse">По складам</option></select>
+      <div id="cargo-list"></div>
+      <details id="legacy"><summary>Отметки маршрута за сегодня · v370</summary>
+      <div class="cargo-actions"><button data-act="cargoView" data-view="order">Заказы</button><button data-act="cargoView" data-view="warehouse">Склады</button></div>
+      <div id="legacy-status"></div><div id="legacy-list"></div></details>
     </div>
   </div>
 
@@ -227,6 +243,7 @@
     <div class="scroll-area">
       <div class="section-head"><span class="section-title">Весь груз</span><button type="button" class="link-btn" id="admin-cargo-refresh">Обновить</button></div>
       <div class="search-box"><input type="search" id="admin-cargo-search" placeholder="🔍 Товар, артикул, водитель или заказ"></div>
+      <select id="fleet-driver"></select><div class="cargo-actions"><button data-do="fleet-add">Загрузить в выбранную машину</button><button data-do="catalog">Справочник</button><button data-do="history">Журнал</button></div>
       <div id="admin-cargo-status" class="small muted"></div>
       <div id="admin-cargo-list"></div>
       <div class="section-head"><span class="section-title">Машины онлайн</span></div>
@@ -513,24 +530,24 @@
   <script type="importmap">
   {
     "imports": {
-      "./js/app.js": "./js/app.js?v=371.3",
-      "./js/auth.js": "./js/auth.js?v=371.3",
-      "./js/eta.js": "./js/eta.js?v=371.3",
-      "./js/problems.js": "./js/problems.js?v=371.3",
-      "./js/config.js": "./js/config.js?v=371.3",
-      "./js/geo.js": "./js/geo.js?v=371.3",
-      "./js/gps.js": "./js/gps.js?v=371.3",
-      "./js/notify.js": "./js/notify.js?v=371.3",
-      "./js/route.js": "./js/route.js?v=371.3",
-      "./js/state.js": "./js/state.js?v=371.3",
-      "./js/ui-admin.js": "./js/ui-admin.js?v=371.3",
-      "./js/ui-cargo-admin.js": "./js/ui-cargo-admin.js?v=371.3",
-      "./js/ui-cargo.js": "./js/ui-cargo.js?v=371.3",
-      "./js/ui-history.js": "./js/ui-history.js?v=371.3",
-      "./js/ui-map.js": "./js/ui-map.js?v=371.3",
-      "./js/ui-orders.js": "./js/ui-orders.js?v=371.3",
-      "./js/ui-warehouses.js": "./js/ui-warehouses.js?v=371.3",
-      "./js/utils.js": "./js/utils.js?v=371.3"
+      "./js/app.js": "./js/app.js?v=371.4",
+      "./js/auth.js": "./js/auth.js?v=371.4",
+      "./js/eta.js": "./js/eta.js?v=371.4",
+      "./js/problems.js": "./js/problems.js?v=371.4",
+      "./js/config.js": "./js/config.js?v=371.4",
+      "./js/geo.js": "./js/geo.js?v=371.4",
+      "./js/gps.js": "./js/gps.js?v=371.4",
+      "./js/notify.js": "./js/notify.js?v=371.4",
+      "./js/route.js": "./js/route.js?v=371.4",
+      "./js/state.js": "./js/state.js?v=371.4",
+      "./js/ui-admin.js": "./js/ui-admin.js?v=371.4",
+      "./js/ui-cargo-legacy.js": "./js/ui-cargo-legacy.js?v=371.4",
+      "./js/ui-cargo.js": "./js/ui-cargo.js?v=371.4",
+      "./js/ui-history.js": "./js/ui-history.js?v=371.4",
+      "./js/ui-map.js": "./js/ui-map.js?v=371.4",
+      "./js/ui-orders.js": "./js/ui-orders.js?v=371.4",
+      "./js/ui-warehouses.js": "./js/ui-warehouses.js?v=371.4",
+      "./js/utils.js": "./js/utils.js?v=371.4"
     }
   }
   </script>
