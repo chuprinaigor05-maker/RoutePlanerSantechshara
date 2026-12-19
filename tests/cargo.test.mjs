@@ -28,6 +28,7 @@ test('loads persist by driver/day and completed route steps are included', () =>
 });
 
 test('partial pickup exposes missing warehouses and repeated visits stay deduplicated', () => {
+  state.builtRouteSteps = [];
   const rows = cargoRows(cargoLoads([visit(1, 10), visit(1, 10)], 7, day), [order(10, { warehouse_ids: [1, 2] })]);
   assert.equal(rows.length, 1);
   assert.deepEqual(rows[0].missing, ['Ravak']);
