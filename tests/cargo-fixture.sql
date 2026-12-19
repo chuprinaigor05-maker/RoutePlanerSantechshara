@@ -8,7 +8,7 @@ create function my_tg_id() returns bigint language sql stable as $$
  select (current_setting('request.jwt.claims',true)::jsonb->'app_metadata'->>'telegram_id')::bigint
 $$;
 create function my_role() returns text language sql stable as $$
- select case when is_admin then 'admin' else role end from app_users where telegram_id=my_tg_id() and is_active
+ select case when is_admin then 'admin' else role end from public.app_users where telegram_id=public.my_tg_id() and is_active
 $$;
 grant select on app_users,warehouses,orders to authenticated;
 grant update on orders to authenticated;
