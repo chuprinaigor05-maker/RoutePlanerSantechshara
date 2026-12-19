@@ -31,12 +31,19 @@ insert into app_users(telegram_id,full_name,role,is_active) values(-371001,'QA',
 set local role authenticated;
 do $$ declare p bigint; k uuid:=gen_random_uuid(); c bigint; begin
 insert into products(sku,name) values(k::text,'QA') returning id into p;
+insert into products(sku) values('Qa-'||k);
+insert into products(name) values('Name-'||k);
+if (select count(*) from match_cargo_products(upper(left(k::text,14))))<>3 then raise exception 'search';end if;
+begin insert into products(name) values(' ');raise exception 'empty';exception when check_violation then null;end;
+begin insert into products(sku) values(upper('Qa-'||k));raise exception 'duplicate';exception when unique_violation then null;end;
+begin update cargo_movements set actor_id=null where false; raise exception 'audit mutable';exception when insufficient_privilege then null;end;
 for i in 1..2 loop perform load_cargo_once(k,my_tg_id(),p,2,null,null); end loop;
 begin
 perform load_cargo_once(gen_random_uuid(),-371002,p,1,null,null);
 raise exception 'foreign allowed';
 exception when raise_exception then if sqlerrm='foreign allowed' then raise; end if; end;
 select id into strict c from cargo_items where product_id=p;
+begin perform apply_cargo_operation(gen_random_uuid(),c,'adjust',-1,null);raise exception 'negative';exception when raise_exception then if sqlerrm='negative' then raise; end if;end;
 perform apply_cargo_operation(gen_random_uuid(),c,'deliver',null,null);
 if (select count(*) from cargo_movements where product_id=p)<>2 then raise exception 'audit';end if;
 end $$;
