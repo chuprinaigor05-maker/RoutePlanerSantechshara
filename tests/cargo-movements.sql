@@ -1,0 +1,43 @@
+begin;
+insert into app_users(telegram_id,full_name,role,is_active) values(-371002,'QA2','driver',true);
+insert into orders(id,address,lat,lng,status) overriding system value values(-371002,'QA',0,0,'new');
+select set_config('request.jwt.claims',jsonb_build_object('app_metadata',jsonb_build_object('telegram_id',telegram_id))::text,true) from app_users where role='admin' and is_active limit 1;
+set local role authenticated;
+do $$ declare p bigint; k uuid:=gen_random_uuid(); c bigint; q bigint; v bigint; w bigint; begin
+insert into products(sku,name) values(k::text,'QA') returning id into p;
+select id into w from warehouses limit 1;
+insert into products(name) values(k::text) returning id into q;
+perform cargo_v371(jsonb_build_object('key',gen_random_uuid(),'op','edit_product','product',q,'name','QA','sku',gen_random_uuid()));
+for i in 1..2 loop perform load_cargo_once(k,my_tg_id(),p,2,-371002,w); end loop;
+select id into strict c from cargo_items where product_id=p;
+v:=cargo_v371(jsonb_build_object('key',gen_random_uuid(),'op','deliver','cargo',c,'qty',1));
+if (select quantity from cargo_items where id=c)<>1 then raise exception 'partial';end if;
+perform cargo_v371(jsonb_build_object('key',gen_random_uuid(),'op','undo','movement',v));
+if (select quantity from cargo_items where id=c)<>2 then raise exception 'undo';end if;
+v:=cargo_v371(jsonb_build_object('key',gen_random_uuid(),'op','transfer','cargo',c,'target',-371002));
+perform cargo_v371(jsonb_build_object('key',gen_random_uuid(),'op','undo','movement',v));
+perform cargo_v371(jsonb_build_object('key',gen_random_uuid(),'op','remove','cargo',c,'qty',1));
+perform cargo_v371(jsonb_build_object('key',gen_random_uuid(),'op','adjust','cargo',c,'qty',3));
+perform cargo_v371(jsonb_build_object('key',gen_random_uuid(),'op','archive','product',q,'active',false));
+perform cargo_v371(jsonb_build_object('key',gen_random_uuid(),'op','archive','product',q,'active',true));
+perform cargo_v371(jsonb_build_object('key',gen_random_uuid(),'op','merge','product',p,'target',q));
+update orders set status='delivered' where id=-371002;
+update orders set status='delivered' where id=-371002;
+if (select quantity from cargo_items where id=c)<>0 or (select count(*) from cargo_movements where product_id=q and operation='deliver')<>1 then raise exception 'auto';end if;
+end $$;
+select 'passed' as result;rollback;
+begin;
+insert into app_users(telegram_id,full_name,role,is_active) values(-371001,'QA','driver',true);select set_config('request.jwt.claims',jsonb_build_object('app_metadata',jsonb_build_object('telegram_id',telegram_id))::text,true) from app_users where telegram_id=-371001 and is_active limit 1;
+set local role authenticated;
+do $$ declare p bigint; k uuid:=gen_random_uuid(); c bigint; begin
+insert into products(sku,name) values(k::text,'QA') returning id into p;
+for i in 1..2 loop perform load_cargo_once(k,my_tg_id(),p,2,null,null); end loop;
+begin
+perform load_cargo_once(gen_random_uuid(),-371002,p,1,null,null);
+raise exception 'foreign allowed';
+exception when raise_exception then if sqlerrm='foreign allowed' then raise; end if; end;
+select id into strict c from cargo_items where product_id=p;
+perform apply_cargo_operation(gen_random_uuid(),c,'deliver',null,null);
+if (select count(*) from cargo_movements where product_id=p)<>2 then raise exception 'audit';end if;
+end $$;
+select 'passed' as result;rollback;
