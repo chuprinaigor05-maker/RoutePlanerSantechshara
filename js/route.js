@@ -248,7 +248,7 @@ export function hydrateSharedRouteFromDrivers() {
   const rd = source.route_data;
   const steps = liveRouteSteps(source);
   const key = JSON.stringify([
-    source.driver_id, rd.date,
+    source.driver_id, rd.date, rd.startedAt,
     steps.map(s => [s.type, s.lat, s.lng, Boolean(s.done), s.orderId ?? null, s.orderIds, s.closeOrderIds,
       s.subtitle, Boolean(s.pinned), s.pinPos ?? null, s.arrivedAt ?? null])
   ]);
@@ -810,9 +810,11 @@ export async function buildOptimalRoute({ auto = false } = {}) {
       });
     }
 
-    // Если водитель уже на месте следующей точки, отметка приезда не должна потеряться при перестроении.
+    // Переносим время старта и прибытия только при обновлении своего маршрута за сегодня.
+    const today = getToday();
+    const continuing = isOwnRoute() && state.activeRouteDate === today;
     const arrivedByKey = new Map(
-      state.builtRouteSteps
+      (continuing ? state.builtRouteSteps : [])
         .filter(s => !s.done && s.arrivedAt)
         .map(s => [stepPlaceKey(s), s.arrivedAt])
     );
@@ -830,13 +832,13 @@ export async function buildOptimalRoute({ auto = false } = {}) {
       activeRouteDate: state.activeRouteDate, routeOwnerId: state.routeOwnerId,
       lastRouteKey: state.lastRouteKey, routeStartedAt: state.routeStartedAt
     };
-    // Отсчёт для первой точки — с момента построения маршрута; при обновлении идущего маршрута не сбрасываем.
-    if (!keptDone.length || !state.routeStartedAt) state.routeStartedAt = Date.now();
+    // До первой выполненной точки водитель уже может быть в пути.
+    if (!continuing || !state.routeStartedAt) state.routeStartedAt = Date.now();
 
     state.builtRouteSteps = steps;
     relabelRouteSteps();
     state.activeRouteStart = startPos;
-    state.activeRouteDate = getToday();
+    state.activeRouteDate = today;
     state.routeOwnerId = myId();
     state.lastRouteKey = null;
 
