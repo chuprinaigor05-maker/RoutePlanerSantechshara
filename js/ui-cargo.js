@@ -1,4 +1,4 @@
-import { state, sbRest, canManageRoute, getToday, showToast } from './state.js';
+import { state, sbRest, canManageRoute, getToday } from './state.js';
 import { esc } from './utils.js';
 
 export function cargoLoads(visits, driverId, day) {
@@ -102,7 +102,7 @@ async function createProduct(value) {
   try {
     const rows = await sbRest('products', { method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify([{ sku: sku || null, name: name || null, created_by: driverId() }]) });
     chooseProduct(rows?.[0]);
-    showToast('Товар создан');
+    document.dispatchEvent(new CustomEvent('cargo-toast',{detail:'Товар создан'}));
   } catch (error) { setStatus('Товар уже существует или недоступен: ' + error.message, true); }
 }
 
@@ -124,7 +124,7 @@ async function addCargo() {
     const payload = [{ driver_id: id, product_id: productId, quantity, warehouse_id: Number(el('cargo-warehouse')?.value) || null, order_id: Number(el('cargo-order')?.value) || null }];
     const rows = await sbRest('cargo_items', { method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify(payload) });
     await sbRest('cargo_movements', { method: 'POST', body: JSON.stringify([{ idempotency_key: key, actor_id: id, driver_id: id, product_id: productId, operation: 'load', quantity_before: 0, quantity_after: quantity, quantity_delta: quantity, warehouse_id: payload[0].warehouse_id, order_id: payload[0].order_id }]) });
-    chooseProduct(null); el('cargo-quantity').value = 1; showToast('Товар добавлен в машину'); await refreshCargo();
+    chooseProduct(null); el('cargo-quantity').value = 1; document.dispatchEvent(new CustomEvent('cargo-toast',{detail:'Товар добавлен в машину'})); await refreshCargo();
   } catch (error) { setStatus('Не удалось добавить товар: ' + error.message, true); }
 }
 
