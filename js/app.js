@@ -95,9 +95,9 @@ const ACTIONS = {
   openUrl: (ds) => { if (ds.url) openExternalUrl(ds.url); },
   focus: (ds) => focusPoint(ds.lat, ds.lng),
   copy: (ds, el) => copyWithFeedback(ds.text, el),
-  toggleStep: (ds) => toggleStepDone(Number(ds.idx)),
+  toggleStep: (ds, el, event) => toggleStepDone(Number(ds.idx), event),
   markArrived: (ds) => markArrived(Number(ds.idx)),
-  toggleOrder: (ds) => toggleOrderDelivered(Number(ds.id), ds.next === '1'),
+  toggleOrder: (ds, el, event) => toggleOrderDelivered(Number(ds.id), ds.next === '1', event),
   deleteOrder: (ds) => deleteOrder(Number(ds.id)),
   editWh: (ds) => editWarehouse(Number(ds.id)),
   deleteWh: (ds) => deleteWarehouse(Number(ds.id)),
@@ -129,7 +129,7 @@ document.addEventListener('click', (e) => {
   const fn = ACTIONS[el.dataset.act];
   if (!fn) return;
   e.preventDefault();
-  Promise.resolve(fn(el.dataset, el)).catch(err => alert('Ошибка: ' + err.message));
+  Promise.resolve(fn(el.dataset, el, e)).catch(err => alert('Ошибка: ' + err.message));
 });
 
 document.addEventListener('change', (e) => {

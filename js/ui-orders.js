@@ -4,6 +4,7 @@ import {
 } from './state.js';
 import { esc, normalizeUaPhone, toNumber, isValidLatLng } from './utils.js';
 import {
+  beginCompletion, endCompletion,
   pruneRouteToOrders, commitRouteChange, clearAllRoutes, syncStepsWithOrder,
   isOwnRoute, buildOptimalRoute, renderRouteUI, recordOrderVisitOutsideRoute, orderEtaMap
 } from './route.js';
@@ -605,11 +606,12 @@ export async function saveEditOrder() {
   }
 }
 
-export async function toggleOrderDelivered(orderId, markDelivered) {
+export async function toggleOrderDelivered(orderId, markDelivered, event) {
   if (!canManageRoute()) {
     showToast('Отмечать выполнение может только водитель');
     return;
   }
+  if (!beginCompletion(event)) return;
   try {
     const deliveredAt = markDelivered ? new Date().toISOString() : null;
     await sbRest(`orders?id=eq.${Number(orderId)}`, {
@@ -636,6 +638,8 @@ export async function toggleOrderDelivered(orderId, markDelivered) {
     if (inRoute === false) await recordOrderVisitOutsideRoute(target, markDelivered);
   } catch (err) {
     alert('Ошибка обновления статуса: ' + err.message);
+  } finally {
+    endCompletion();
   }
 }
 

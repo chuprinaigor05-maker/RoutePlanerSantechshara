@@ -620,6 +620,10 @@ export function countTasksOutsideRoute() {
  * auto = true — вызов после добавления задачи: без лишних сообщений и без перемещения карты.
  */
 export async function buildOptimalRoute({ auto = false } = {}) {
+  if (state.routeBusy) {
+    if (!auto) showToast('Дождись сохранения маршрута');
+    return { ok: false };
+  }
   if (!canManageRoute()) {
     if (!auto) alert('Строить маршрут может водитель или администратор.');
     return { ok: false };
@@ -1149,12 +1153,40 @@ async function notifyPointDone(idx) {
   });
 }
 
-export async function toggleStepDone(idx) {
+// Обе кнопки меняют один маршрут. Блокировка действует до конца записи,
+// а повторный тап на том же месте отсеиваем и после быстрой перерисовки.
+function setCompletionBusy(busy) {
+  state.routeBusy = busy;
+  document.querySelectorAll('[data-act="toggleStep"], [data-act="toggleOrder"]')
+    .forEach(button => { button.disabled = busy; });
+}
+
+export function beginCompletion(event) {
+  if (state.routeBusy) {
+    showToast('Дождись сохранения маршрута');
+    return false;
+  }
+  if (event?.detail > 0) {
+    const { timeStamp, clientX, clientY } = event;
+    const last = state.lastCompletionTap;
+    if (last && timeStamp >= last.timeStamp && timeStamp - last.timeStamp < 350 &&
+        Math.hypot(clientX - last.clientX, clientY - last.clientY) < 24) return false;
+    state.lastCompletionTap = { timeStamp, clientX, clientY };
+  }
+  setCompletionBusy(true);
+  return true;
+}
+
+export function endCompletion() {
+  setCompletionBusy(false);
+}
+
+export async function toggleStepDone(idx, event) {
   const st = state.builtRouteSteps[idx];
   if (!st || !isOwnRoute() || !canManageRoute()) return;
 
   const next = !st.done;
-  state.routeBusy = true;
+  if (!beginCompletion(event)) return;
   try {
     const active = activeOrderIdSet();
     if (!state.ordersLoaded && stepOrderIds(st).length) throw new Error('Дождись загрузки задач.');
@@ -1205,7 +1237,7 @@ export async function toggleStepDone(idx) {
   } catch (err) {
     alert('Не удалось сохранить отметку: ' + err.message);
   } finally {
-    state.routeBusy = false;
+    endCompletion();
   }
   renderRouteUI();
   if (state.activeRouteStart) mapRedrawCallback?.(state.activeRouteStart, state.builtRouteSteps, false);
