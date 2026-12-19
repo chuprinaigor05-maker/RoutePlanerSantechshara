@@ -80,16 +80,29 @@
   <div class="screen" id="screen-cargo">
     <div class="scroll-area">
       <div class="section-head">
-        <h1 class="section-title">Мой груз за сегодня</h1>
+        <h1 class="section-title">В машине</h1>
         <button type="button" class="link-btn" data-act="cargoRefresh">Обновить</button>
       </div>
-      <div class="cargo-switch" role="group" aria-label="Группировка груза">
-        <button type="button" data-act="cargoView" data-view="order" aria-pressed="true">По заказам</button>
-        <button type="button" data-act="cargoView" data-view="warehouse" aria-pressed="false">По складам</button>
+      <div class="card cargo-editor">
+        <div class="input-group">
+          <label>Поиск товара по артикулу или названию</label>
+          <input type="search" id="cargo-product-search" autocomplete="off" placeholder="Начните вводить…">
+          <div id="cargo-product-results" class="cargo-suggestions"></div>
+        </div>
+        <input type="hidden" id="cargo-product-id">
+        <div class="coords-row">
+          <input type="text" id="cargo-sku" placeholder="Артикул">
+          <input type="text" id="cargo-name" placeholder="Название">
+        </div>
+        <div class="coords-row">
+          <input type="number" id="cargo-quantity" min="0.001" step="0.001" value="1" placeholder="Количество">
+          <input type="number" id="cargo-order" min="1" placeholder="Заказ №">
+          <input type="number" id="cargo-warehouse" min="1" placeholder="Склад №">
+        </div>
+        <button type="button" class="btn btn-primary" id="cargo-add-btn">Добавить товар</button>
       </div>
       <div id="cargo-status" role="status" class="small muted"></div>
       <div id="cargo-list"></div>
-      <p class="small muted cargo-help">Список по твоим отметкам за сегодня. Заказ с нескольких складов считается один раз. Заборы на завтра видны до конца дня.</p>
     </div>
   </div>
 
