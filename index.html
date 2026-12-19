@@ -6,7 +6,7 @@
   <title>Доставки</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <script>window.initGoogleMap = window.initGoogleMap || function() {};</script>
-  <link rel="stylesheet" href="./css/style.css?v=371">
+  <link rel="stylesheet" href="./css/style.css?v=371.2">
 </head>
 <body>
 
@@ -501,28 +501,34 @@
   <script type="importmap">
   {
     "imports": {
-      "./js/app.js": "./js/app.js?v=371.1",
-      "./js/auth.js": "./js/auth.js?v=371",
-      "./js/eta.js": "./js/eta.js?v=371",
-      "./js/problems.js": "./js/problems.js?v=371",
-      "./js/config.js": "./js/config.js?v=371",
-      "./js/geo.js": "./js/geo.js?v=371",
-      "./js/gps.js": "./js/gps.js?v=371",
-      "./js/notify.js": "./js/notify.js?v=371",
-      "./js/route.js": "./js/route.js?v=371",
-      "./js/state.js": "./js/state.js?v=371",
-      "./js/ui-admin.js": "./js/ui-admin.js?v=371",
-      "./js/ui-cargo-admin.js": "./js/ui-cargo-admin.js?v=371.1",
-      "./js/ui-cargo.js": "./js/ui-cargo.js?v=371.1",
-      "./js/ui-history.js": "./js/ui-history.js?v=371",
-      "./js/ui-map.js": "./js/ui-map.js?v=371",
-      "./js/ui-orders.js": "./js/ui-orders.js?v=371",
-      "./js/ui-warehouses.js": "./js/ui-warehouses.js?v=371",
-      "./js/utils.js": "./js/utils.js?v=371"
+      "./js/app.js": "./js/app.js?v=371.2",
+      "./js/auth.js": "./js/auth.js?v=371.2",
+      "./js/eta.js": "./js/eta.js?v=371.2",
+      "./js/problems.js": "./js/problems.js?v=371.2",
+      "./js/config.js": "./js/config.js?v=371.2",
+      "./js/geo.js": "./js/geo.js?v=371.2",
+      "./js/gps.js": "./js/gps.js?v=371.2",
+      "./js/notify.js": "./js/notify.js?v=371.2",
+      "./js/route.js": "./js/route.js?v=371.2",
+      "./js/state.js": "./js/state.js?v=371.2",
+      "./js/ui-admin.js": "./js/ui-admin.js?v=371.2",
+      "./js/ui-cargo-admin.js": "./js/ui-cargo-admin.js?v=371.2",
+      "./js/ui-cargo.js": "./js/ui-cargo.js?v=371.2",
+      "./js/ui-history.js": "./js/ui-history.js?v=371.2",
+      "./js/ui-map.js": "./js/ui-map.js?v=371.2",
+      "./js/ui-orders.js": "./js/ui-orders.js?v=371.2",
+      "./js/ui-warehouses.js": "./js/ui-warehouses.js?v=371.2",
+      "./js/utils.js": "./js/utils.js?v=371.2"
     }
   }
   </script>
-  <script type="module">import './js/app.js';</script>
+  <script type="module">import('./js/app.js').catch(error => {
+    const msg = document.createElement('p');
+    msg.setAttribute('role','alert');
+    msg.textContent = 'Ошибка запуска 371.2 — ' + String(error.message).split(/[?#]/)[0].slice(0,180);
+    document.querySelector('.screen.active')?.prepend(msg);
+    document.getElementById('db-status-badge').textContent = 'Ошибка запуска';
+  });</script>
   <script async defer src="https://maps.googleapis.com/maps/api/js?key=AIzaSyDD7_sEBPN1Lc3m6uGGIecmgvWyT-Io4fg&language=ru&region=UA&callback=initGoogleMap"></script>
 </body>
 </html>
