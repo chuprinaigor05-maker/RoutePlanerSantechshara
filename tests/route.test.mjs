@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 
 const state = {};
-const alerts = [], toasts = [], writes = [], visits = [];
+const alerts = [], toasts = [], writes = [], visits = [], visitDeletes = [];
 let failSave, remotePostponed;
 const fields = {};
 globalThis.document = { getElementById: id => fields[id] };
@@ -23,7 +23,10 @@ async function sbRest(path, options = {}) {
     return saved.map(id => ({ id }));
   }
   if (path === 'point_visits') return [{ id: visits.push(body[0]) }];
-  if (path.startsWith('point_visits?')) return null;
+  if (path.startsWith('point_visits?') && options.method === 'DELETE') {
+    visitDeletes.push(path);
+    return null;
+  }
   if (path.startsWith('driver_locations?')) {
     if (failSave === 'error') throw Error('offline');
     return failSave === 'empty' ? [] : [{ driver_id: 1 }];
@@ -55,7 +58,7 @@ const hooks = registerHooks({
   }
 });
 const route = await import('../js/route.js');
-const { addOrder, openEditOrder, saveEditOrder } = await import('../js/ui-orders.js');
+const { addOrder, openEditOrder, saveEditOrder, toggleOrderDelivered } = await import('../js/ui-orders.js');
 hooks.deregister();
 
 function pickup(id, warehouse_ids = [1], np_send = false) {
@@ -67,7 +70,7 @@ const build = () => route.buildOptimalRoute({ auto: true });
 const toggle = i => route.toggleStepDone(i);
 
 beforeEach(() => {
-  alerts.length = toasts.length = writes.length = visits.length = 0;
+  alerts.length = toasts.length = writes.length = visits.length = visitDeletes.length = 0;
   failSave = remotePostponed = null;
   for (const k of Object.keys(state)) delete state[k];
   Object.assign(state, {
@@ -213,4 +216,39 @@ test('edit distinguishes a saved order from a failed route save', async () => {
   await saveEditOrder();
   assert.equal(state.orders[0].note, 'changed');
   assert.match(toasts.at(-1), /Задача изменена.*Не удалось обновить маршрут/);
+});
+
+test('route save failure after a visit does not create an outside-route duplicate', async () => {
+  state.orders.push(client(1));
+  await build();
+  failSave = 'error';
+  await toggleOrderDelivered(1, true);
+  assert.equal(state.orders[0].status, 'delivered');
+  assert.equal(visits.length, 1);
+  assert.equal(steps().find(s => s.type === 'client').visitId, 1);
+  assert.match(alerts.at(-1), /Статус задачи сохранён.*маршрут/);
+});
+
+test('failed route sync on undo deletes only the specific visit', async () => {
+  state.orders.push(client(1));
+  await build();
+  await toggleOrderDelivered(1, true);
+  assert.equal(visits.length, 1);
+  failSave = 'empty';
+  await toggleOrderDelivered(1, false);
+  assert.equal(state.orders[0].status, 'new');
+  assert.deepEqual(visitDeletes, ['point_visits?id=eq.1']);
+  assert.match(alerts.at(-1), /Статус задачи сохранён.*маршрут/);
+});
+
+test('a task outside the current route still records and removes its visit', async () => {
+  state.orders.push(client(1));
+  await build();
+  state.orders.push(client(2));
+  await toggleOrderDelivered(2, true);
+  assert.deepEqual(visits.map(v => v.order_ids), [[2]]);
+  await toggleOrderDelivered(2, false);
+  assert.equal(visitDeletes.length, 1);
+  assert.match(visitDeletes[0], /order_ids=cs\.\{2\}/);
+  assert.deepEqual(alerts, []);
 });

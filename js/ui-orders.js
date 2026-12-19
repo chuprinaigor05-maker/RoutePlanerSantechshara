@@ -623,9 +623,17 @@ export async function toggleOrderDelivered(orderId, markDelivered) {
     }
     renderOrdersList();
     haptic('light');
-    // В маршруте визит пишет точка маршрута; задача вне маршрута — пишем визит здесь.
-    const inRoute = await syncStepsWithOrder(orderId, markDelivered).catch(e => { console.warn('route sync:', e); return false; });
-    if (!inRoute) await recordOrderVisitOutsideRoute(target, markDelivered);
+    // Ошибка синхронизации возможна уже после записи или удаления визита.
+    // Вне маршрута меняем историю только при явном ответе false.
+    let inRoute;
+    try {
+      inRoute = await syncStepsWithOrder(orderId, markDelivered);
+    } catch (err) {
+      console.warn('route sync:', err);
+      alert('Статус задачи сохранён, но не удалось синхронизировать маршрут. Проверь маршрут после восстановления связи.');
+      return;
+    }
+    if (inRoute === false) await recordOrderVisitOutsideRoute(target, markDelivered);
   } catch (err) {
     alert('Ошибка обновления статуса: ' + err.message);
   }
