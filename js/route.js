@@ -1243,6 +1243,7 @@ export async function toggleStepDone(idx, event) {
     await syncRouteToCloud();
     haptic('light');
     if (next && st.type !== 'finish') notifyPointDone(idx).catch(e => console.warn('notify:', e));
+    if (next && st.type === 'warehouse' && typeof window.cargoPickup === 'function') window.cargoPickup(st);
     if (next) window.onDriverActionLocation?.('шаг выполнен', { lat: st.lat, lng: st.lng });
     if (next) sendReportIfRouteDone().catch(e => console.warn('Итоги маршрута:', e));
   } catch (err) {
