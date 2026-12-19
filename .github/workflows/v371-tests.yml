@@ -13,3 +13,6 @@ jobs:
         with:
           node-version: 22
       - run: node --test tests/*.test.mjs
+
+      - run: npm install --no-save --ignore-scripts --no-audit playwright-core@1.51.1
+      - run: node tests/cargo-browser.mjs
