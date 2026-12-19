@@ -20,7 +20,7 @@ async function sbRest(path, options = {}) {
   const body = options.body && JSON.parse(options.body);
   if (path.startsWith('orders?id=eq.')) {
     if (failStatus) throw Error('offline');
-    if (body.status) writes.push({ ids: [Number(path.split('eq.')[1])], status: body.status });
+    if (body?.status) writes.push({ ids: [Number(path.split('eq.')[1])], status: body.status });
     return null;
   }
   if (path === 'orders') return [{ ...body[0], id: 99 }];
@@ -48,6 +48,7 @@ const mocks = {
   './config.js': 'export const CONFIG = { DEFAULT_START: { lat: 50, lng: 30 } };',
   './state.js': `
     export const { state, sbRest, showToast } = globalThis.fixture;
+    export const getEffectiveRadiusKm = () => 10, isDriverOnline = () => true;
     export const getToday = () => '2026-12-19', canManageRoute = () => true,
       isPostponed = o => o.postponed_until > getToday(),
       isPickupOnlyTask = o => o.address.startsWith('📦 Забор со склада'),
@@ -66,7 +67,8 @@ const hooks = registerHooks({
   }
 });
 const route = await import('../js/route.js');
-const { addOrder, openEditOrder, saveEditOrder, toggleOrderDelivered } = await import('../js/ui-orders.js');
+const { drawRouteOnMapAndList } = await import('../js/ui-map.js');
+const { deleteOrder, addOrder, openEditOrder, saveEditOrder, toggleOrderDelivered } = await import('../js/ui-orders.js');
 hooks.deregister();
 
 function pickup(id, warehouse_ids = [1], np_send = false) {
@@ -391,3 +393,96 @@ for (const reason of ['different driver', 'previous day', 'finished route']) {
     assert.equal(steps()[0].arrivedAt, undefined);
   });
 }
+
+async function removeOrder(id) {
+  globalThis.confirm = () => true;
+  try { await deleteOrder(id); } finally { delete globalThis.confirm; }
+  assert.deepEqual(alerts, []);
+}
+
+function delivery(id) {
+  return {
+    type: 'client', orderId: id, orderIds: [id], rawAddress: 'Client ' + id,
+    lat: 50 + id / 10, lng: 30, title: 'Доставка (точка №' + id + '): Client ' + id
+  };
+}
+
+function loadThreeStops(driverId = 1) {
+  state.orders.push(client(1), client(2), client(3));
+  state.driverLocations[0] = {
+    driver_id: driverId,
+    route_data: {
+      date: '2026-12-19', start: { lat: 50, lng: 30 },
+      steps: [delivery(1), { ...delivery(2), pinned: true, pinPos: 2 }, delivery(3)]
+    }
+  };
+  route.hydrateSharedRouteFromDrivers();
+}
+
+test('deleting a stop shifts the saved pin and keeps it in place on rebuild', async () => {
+  loadThreeStops();
+  await removeOrder(1);
+  assert.match(steps()[0].title, /№1/);
+  assert.equal(state.driverLocations[0].route_data.steps[0].pinPos, 1);
+  await build();
+  assert.equal(steps()[0].orderId, 2);
+});
+
+test('deleting a delivery updates its shared warehouse and remaining delivery', async () => {
+  state.orders.push(client(1), client(2));
+  await build();
+  const removed = steps()[1].orderId;
+  await removeOrder(removed);
+  assert.equal(steps().length, 2);
+  assert.match(steps()[0].subtitle, /точка №2/);
+  assert.ok(!steps()[0].subtitle.includes('Client ' + removed));
+  assert.match(steps()[1].title, /№2/);
+});
+
+test('removal updates the shared view without rewriting another driver’s saved stops', async () => {
+  loadThreeStops(2);
+  const original = structuredClone(state.driverLocations[0].route_data);
+  await removeOrder(1);
+  assert.deepEqual(steps().map(s => s.orderId), [2, 3]);
+  assert.match(steps()[0].title, /№1/);
+  assert.deepEqual(state.driverLocations[0].route_data, original);
+});
+
+test('driver popup and GPS payload use filtered numbering before route refresh', () => {
+  loadThreeStops();
+  state.orders.shift();
+  assert.match(route.getNextTargetForDriver(state.driverLocations[0]).title, /№1/);
+  assert.match(route.getOwnRoutePayload().steps[0].title, /№1/);
+  assert.match(state.driverLocations[0].route_data.steps[1].title, /№2/);
+});
+
+test('deleting the last stop removes old map markers', async () => {
+  state.orders.push(pickup(1));
+  await build();
+  let cleared = false;
+  route.registerRouteCallbacks({ onClearOverlays: () => { cleared = true; } });
+  try {
+    await removeOrder(1);
+    assert.equal(steps().length, 0);
+    assert.equal(cleared, true);
+  } finally { route.registerRouteCallbacks({}); }
+});
+
+test('map numbers follow the list even when a stop has no usable coordinates', async () => {
+  const labels = [];
+  globalThis.google = { maps: {
+    LatLngBounds: class { extend() {} },
+    SymbolPath: {}, Polyline: class {},
+    Marker: class {
+      constructor(options) { labels.push(options.label.text); }
+      addListener() {}
+    }
+  } };
+  state.gmap = {};
+  state.gRouteOverlays = [];
+  try {
+    await drawRouteOnMapAndList({ lat: 50, lng: 30 },
+      [{ ...delivery(1), lat: null }, delivery(2)], false);
+    assert.deepEqual(labels, ['S', '2']);
+  } finally { delete globalThis.google; }
+});

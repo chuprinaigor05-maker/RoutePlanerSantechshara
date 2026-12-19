@@ -50,7 +50,7 @@ function activeOrderIdSet() {
 // приписывать новому заказу уже совершённый заезд на тот же склад.
 function trimSteps(steps) {
   const active = activeOrderIdSet();
-  return steps.flatMap(st => {
+  const filtered = steps.flatMap(st => {
     const ids = stepOrderIds(st);
     if (!ids.length) return [st];
     const remaining = ids.filter(id => active.has(id));
@@ -63,6 +63,11 @@ function trimSteps(steps) {
     if (copy.type === 'np_drop') copy.subtitle = npSubtitle(remaining);
     return [copy];
   });
+  if (filtered.length === steps.length && filtered.every((st, i) => st === steps[i])) return steps;
+  // Перенумеровываем копии, чтобы не менять исходный маршрут другого водителя.
+  const updated = filtered.map(st => ({ ...st }));
+  relabelRouteSteps(updated);
+  return updated;
 }
 
 function npSubtitle(ids) {
@@ -269,12 +274,14 @@ export function hydrateSharedRouteFromDrivers() {
 
 /** Удаляет из маршрута шаги, чьи заказы больше не существуют. Возвращает true, если что-то удалено. */
 export function pruneRouteToOrders() {
-  if (!isOwnRoute()) return false;
-  const before = state.builtRouteSteps;
-  const after = trimSteps(before);
-  if (after.length === before.length && after.every((step, i) => step === before[i])) return false;
+  if (!isOwnRoute()) {
+    // Просмотр чужого маршрута обновляем только локально.
+    if (state.routeOwnerId != null && state.builtRouteSteps.length) hydrateSharedRouteFromDrivers();
+    return false;
+  }
+  const after = trimSteps(state.builtRouteSteps);
+  if (after === state.builtRouteSteps) return false;
   state.builtRouteSteps = after;
-  relabelRouteSteps();
   return true;
 }
 
@@ -282,7 +289,9 @@ export function pruneRouteToOrders() {
 export async function commitRouteChange({ fit = false } = {}) {
   await syncRouteToCloud();
   renderRouteUI();
-  if (state.activeRouteStart && state.builtRouteSteps.length) {
+  if (!state.builtRouteSteps.length) {
+    clearMapOverlaysCallback?.();
+  } else if (state.activeRouteStart) {
     mapRedrawCallback?.(state.activeRouteStart, state.builtRouteSteps, fit);
   }
 }
@@ -369,11 +378,11 @@ function getSelectedEndPoint() {
 }
 
 /** Пересчитывает подписи и номера точек по текущему порядку шагов. */
-function relabelRouteSteps() {
-  const steps = state.builtRouteSteps;
+function relabelRouteSteps(steps = state.builtRouteSteps) {
   const numByOrder = new Map();
 
   steps.forEach((st, idx) => {
+    if (st.pinned) st.pinPos = idx + 1;
     if (st.type === 'client' && st.orderId) {
       const num = idx + 1;
       numByOrder.set(Number(st.orderId), num);
