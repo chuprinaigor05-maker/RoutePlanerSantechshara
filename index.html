@@ -6,7 +6,7 @@
   <title>Доставки</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <script>window.initGoogleMap = window.initGoogleMap || function() {};</script>
-  <link rel="stylesheet" href="./css/style.css?v=364">
+  <link rel="stylesheet" href="./css/style.css?v=370">
 </head>
 <body>
 
@@ -75,6 +75,22 @@
 
     </div>
     <button type="button" class="fab" id="add-fab" onclick="window.openOrderForm()"><span>＋</span> Задача</button>
+  </div>
+
+  <div class="screen" id="screen-cargo">
+    <div class="scroll-area">
+      <div class="section-head">
+        <h1 class="section-title">Мой груз за сегодня</h1>
+        <button type="button" class="link-btn" data-act="cargoRefresh">Обновить</button>
+      </div>
+      <div class="cargo-switch" role="group" aria-label="Группировка груза">
+        <button type="button" data-act="cargoView" data-view="order" aria-pressed="true">По заказам</button>
+        <button type="button" data-act="cargoView" data-view="warehouse" aria-pressed="false">По складам</button>
+      </div>
+      <div id="cargo-status" role="status" class="small muted"></div>
+      <div id="cargo-list"></div>
+      <p class="small muted cargo-help">Список по твоим отметкам за сегодня. Заказ с нескольких складов считается один раз. Заборы на завтра видны до конца дня.</p>
+    </div>
   </div>
 
   <!-- ЭКРАН 2: КАРТА -->
@@ -427,6 +443,9 @@
     <button type="button" class="tab-btn" id="tab-map" onclick="window.switchTab('map')">
       <span class="tab-icon">🗺️</span><span>Карта</span>
     </button>
+    <button type="button" class="tab-btn" id="tab-cargo" style="display:none;" onclick="window.switchTab('cargo')">
+      <span class="tab-icon">📦</span><span>Груз</span>
+    </button>
     <button type="button" class="tab-btn" id="tab-warehouses" onclick="window.switchTab('warehouses')">
       <span class="tab-icon">🏭</span><span>Склады<span id="wh-count-tab" class="hidden">0</span></span>
     </button>
@@ -465,22 +484,23 @@
   <script type="importmap">
   {
     "imports": {
-      "./js/app.js": "./js/app.js?v=364",
-      "./js/auth.js": "./js/auth.js?v=364",
-      "./js/eta.js": "./js/eta.js?v=364",
-      "./js/problems.js": "./js/problems.js?v=364",
-      "./js/config.js": "./js/config.js?v=364",
-      "./js/geo.js": "./js/geo.js?v=364",
-      "./js/gps.js": "./js/gps.js?v=364",
-      "./js/notify.js": "./js/notify.js?v=364",
-      "./js/route.js": "./js/route.js?v=364",
-      "./js/state.js": "./js/state.js?v=364",
-      "./js/ui-admin.js": "./js/ui-admin.js?v=364",
-      "./js/ui-history.js": "./js/ui-history.js?v=364",
-      "./js/ui-map.js": "./js/ui-map.js?v=364",
-      "./js/ui-orders.js": "./js/ui-orders.js?v=364",
-      "./js/ui-warehouses.js": "./js/ui-warehouses.js?v=364",
-      "./js/utils.js": "./js/utils.js?v=364"
+      "./js/app.js": "./js/app.js?v=370",
+      "./js/auth.js": "./js/auth.js?v=370",
+      "./js/eta.js": "./js/eta.js?v=370",
+      "./js/problems.js": "./js/problems.js?v=370",
+      "./js/config.js": "./js/config.js?v=370",
+      "./js/geo.js": "./js/geo.js?v=370",
+      "./js/gps.js": "./js/gps.js?v=370",
+      "./js/notify.js": "./js/notify.js?v=370",
+      "./js/route.js": "./js/route.js?v=370",
+      "./js/state.js": "./js/state.js?v=370",
+      "./js/ui-admin.js": "./js/ui-admin.js?v=370",
+      "./js/ui-cargo.js": "./js/ui-cargo.js?v=370",
+      "./js/ui-history.js": "./js/ui-history.js?v=370",
+      "./js/ui-map.js": "./js/ui-map.js?v=370",
+      "./js/ui-orders.js": "./js/ui-orders.js?v=370",
+      "./js/ui-warehouses.js": "./js/ui-warehouses.js?v=370",
+      "./js/utils.js": "./js/utils.js?v=370"
     }
   }
   </script>
