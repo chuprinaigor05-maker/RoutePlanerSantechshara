@@ -1,5 +1,5 @@
 import {
-  state, tg, sbRest, canManageWarehouses, canBroadcastLocation, setupRealtimeSubscriptions,
+  state, tg, sbRest, canManageWarehouses, canManageRoute, canBroadcastLocation, setupRealtimeSubscriptions,
   openExternalUrl, openTelegramChat, copyToClipboard, haptic, showToast
 } from './state.js';
 import { toNumber, isValidLatLng } from './utils.js';
@@ -40,6 +40,7 @@ import {
   deleteHistoryOrder, deleteHistoryClient, deleteHistoryVisit, clearWarehouseHistory
 } from './ui-history.js';
 import { signInWithTelegram } from './auth.js';
+import { refreshCargo, setCargoView } from './ui-cargo.js';
 
 async function refreshAllSyncState() {
   await Promise.all([
@@ -51,9 +52,10 @@ async function refreshAllSyncState() {
   ]);
 }
 
-const TAB_TITLES = { orders: 'Маршрут', map: 'Карта', warehouses: 'Склады', history: 'История', admin: 'Админ' };
+const TAB_TITLES = { orders: 'Маршрут', map: 'Карта', cargo: 'В машине', warehouses: 'Склады', history: 'История', admin: 'Админ' };
 
 function switchTab(tab) {
+  if (tab === 'cargo' && !canManageRoute()) return;
   if (state.pickTarget && tab !== 'map') resetPickState();
   const titleEl = document.getElementById('topbar-title');
   if (titleEl) titleEl.textContent = TAB_TITLES[tab] || '';
@@ -66,6 +68,7 @@ function switchTab(tab) {
     if (state.gmap) setTimeout(onMapShown, 120);
   }
   if (tab === 'history') loadHistory(); // архив грузим только по требованию
+  if (tab === 'cargo') refreshCargo();
   refreshAllSyncState().catch(err => console.warn('Синхронизация не удалась:', err));
 }
 
@@ -85,6 +88,8 @@ async function copyWithFeedback(text) {
 // Все кнопки, которые строятся из данных, используют data-act вместо inline onclick.
 // Так данные из БД никогда не попадают в JavaScript-код страницы.
 const ACTIONS = {
+  cargoView: (ds) => setCargoView(ds.view),
+  cargoRefresh: () => refreshCargo(),
   openChat: (ds) => openTelegramChat(ds.phone),
   openReq: (ds) => openRequisitesModal(ds.phone),
   openNav: (ds) => {
@@ -142,6 +147,7 @@ document.addEventListener('change', (e) => {
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && state.currentUser) {
     refreshAllSyncState().catch(() => {});
+    refreshCargo();
     // Вернулись в приложение (например, из навигатора) — сразу берём позицию, чтобы поймать приезд.
     pingDriverLocation('возврат').catch(() => {});
   }
@@ -151,6 +157,7 @@ setInterval(() => {
   if (document.visibilityState === 'visible' && state.currentUser) {
     loadDriverLocations().catch(() => {});
     loadOrders().catch(() => {});
+    refreshCargo();
   }
 }, 20000);
 
@@ -231,6 +238,7 @@ function applyRoleUI() {
   if (adminTab) adminTab.style.display = canManageWarehouses() ? 'flex' : 'none';
 
   const broadcast = canBroadcastLocation();
+  document.getElementById('tab-cargo').style.display = canManageRoute() ? 'flex' : 'none';
   const gpsBar = document.getElementById('gps-broadcast-bar');
   if (gpsBar) gpsBar.style.display = broadcast ? 'flex' : 'none';
 
