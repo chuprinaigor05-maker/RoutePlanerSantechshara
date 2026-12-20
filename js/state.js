@@ -1,4 +1,4 @@
-import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+
 import { CONFIG } from './config.js';
 import { getAccessToken, forceRefresh, hasSession } from './auth.js';
 import { localDateStr, normalizeUaPhone, haversineDist } from './utils.js';
@@ -43,9 +43,7 @@ export function showToast(text, ms = 2200) {
 }
 
 // Realtime ходит с токеном пользователя: после включения RLS без него события не придут.
-export const supabase = createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_KEY, {
-  accessToken: async () => (await getAccessToken()) || CONFIG.SUPABASE_KEY
-});
+export let supabase;
 export const PICKUP_MARKER = '__WAREHOUSE_PICKUP__';
 
 /** Сегодняшняя дата по локальному времени (вычисляется при каждом вызове, не один раз при загрузке). */
@@ -190,8 +188,12 @@ export async function sbRest(path, options = {}, retried = false) {
   return text ? JSON.parse(text) : null;
 }
 
-export function setupRealtimeSubscriptions(handlers) {
+export async function setupRealtimeSubscriptions(handlers) {
   try {
+    const {createClient} = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
+    supabase = createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_KEY, {
+  accessToken: async () => (await getAccessToken()) || CONFIG.SUPABASE_KEY
+});
     supabase
       .channel('public:all-changes')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, () => handlers.onOrders?.())

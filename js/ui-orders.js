@@ -4,6 +4,7 @@ import {
 } from './state.js';
 import { esc, normalizeUaPhone, toNumber, isValidLatLng } from './utils.js';
 import {
+  beginCompletion, endCompletion,
   pruneRouteToOrders, commitRouteChange, clearAllRoutes, syncStepsWithOrder,
   isOwnRoute, buildOptimalRoute, renderRouteUI, recordOrderVisitOutsideRoute, orderEtaMap
 } from './route.js';
@@ -149,6 +150,12 @@ export async function loadOrders() {
   renderOrdersList();
 }
 
+function routeMessage(result, id, saved, success) {
+  if (!result.ok) return `⚠️ ${saved}. Не удалось обновить маршрут`;
+  if (!result.includedIds.includes(Number(id))) return `⚠️ ${saved}. В маршрут попали не все нужные точки`;
+  return success;
+}
+
 export async function addOrder() {
   const isPickup = state.currentTaskMode === 'pickup';
   const note = document.getElementById('ord-note').value.trim();
@@ -249,15 +256,15 @@ export async function addOrder() {
     // Маршрут уже идёт — сразу встраиваем новую задачу. Выполненные точки остаются на местах.
     let msg = 'Задача добавлена';
     if (inserted && inserted[0] && isOwnRoute()) {
-      await buildOptimalRoute({ auto: true });
-      msg = 'Задача добавлена в маршрут';
+      const result = await buildOptimalRoute({ auto: true });
+      msg = routeMessage(result, inserted[0].id, msg, 'Задача добавлена в маршрут');
     }
     if (urgentPromise) {
       const res = await urgentPromise;
       if (res.ok) {
         msg += ' · 🔥 водитель уведомлён';
       } else {
-        msg = '⚠️ Задача добавлена, но уведомление не ушло: ' + res.error;
+        msg += ' · ⚠️ Уведомление не ушло: ' + res.error;
         haptic('error');
       }
     }
@@ -589,8 +596,8 @@ export async function saveEditOrder() {
       Number(st.orderId) === id || (st.orderIds || []).map(Number).includes(id)
     );
     if (inRoute && isOwnRoute()) {
-      await buildOptimalRoute({ auto: true });
-      showToast('Задача изменена, маршрут обновлён');
+      const result = await buildOptimalRoute({ auto: true });
+      showToast(routeMessage(result, id, 'Задача изменена', 'Задача изменена, маршрут обновлён'));
     } else {
       showToast('Задача изменена');
     }
@@ -599,11 +606,12 @@ export async function saveEditOrder() {
   }
 }
 
-export async function toggleOrderDelivered(orderId, markDelivered) {
+export async function toggleOrderDelivered(orderId, markDelivered, event) {
   if (!canManageRoute()) {
     showToast('Отмечать выполнение может только водитель');
     return;
   }
+  if (!beginCompletion(event)) return;
   try {
     const deliveredAt = markDelivered ? new Date().toISOString() : null;
     await sbRest(`orders?id=eq.${Number(orderId)}`, {
@@ -617,11 +625,21 @@ export async function toggleOrderDelivered(orderId, markDelivered) {
     }
     renderOrdersList();
     haptic('light');
-    // В маршруте визит пишет точка маршрута; задача вне маршрута — пишем визит здесь.
-    const inRoute = await syncStepsWithOrder(orderId, markDelivered).catch(e => { console.warn('route sync:', e); return false; });
-    if (!inRoute) await recordOrderVisitOutsideRoute(target, markDelivered);
+    // Ошибка синхронизации возможна уже после записи или удаления визита.
+    // Вне маршрута меняем историю только при явном ответе false.
+    let inRoute;
+    try {
+      inRoute = await syncStepsWithOrder(orderId, markDelivered);
+    } catch (err) {
+      console.warn('route sync:', err);
+      alert('Статус задачи сохранён, но не удалось синхронизировать маршрут. Проверь маршрут после восстановления связи.');
+      return;
+    }
+    if (inRoute === false) await recordOrderVisitOutsideRoute(target, markDelivered);
   } catch (err) {
     alert('Ошибка обновления статуса: ' + err.message);
+  } finally {
+    endCompletion();
   }
 }
 

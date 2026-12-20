@@ -43,14 +43,41 @@ function stepOrderIds(st) {
 
 /** Задачи на сегодня: перенесённые на другой день в маршрут не попадают. */
 function activeOrderIdSet() {
-  return new Set(state.orders.filter(o => !isPostponed(o)).map(o => Number(o.id)));
+  return new Set(state.orders.filter(o => !o.archived_at && o.status !== 'cancelled' && !isPostponed(o)).map(o => Number(o.id)));
 }
 
-/** Шаг актуален, если хотя бы один его заказ ещё существует. Шаги без привязки к заказам оставляем. */
-function isStepAlive(st, activeIds) {
-  const ids = stepOrderIds(st);
-  if (ids.length === 0) return true;
-  return ids.some(id => activeIds.has(id));
+// Состав визита фиксируется при построении. Можно убрать заказ, но нельзя
+// приписывать новому заказу уже совершённый заезд на тот же склад.
+function trimSteps(steps) {
+  const active = activeOrderIdSet();
+  const filtered = steps.flatMap(st => {
+    const ids = stepOrderIds(st);
+    if (!ids.length) return [st];
+    const remaining = ids.filter(id => active.has(id));
+    if (!remaining.length) return [];
+    if (remaining.length === ids.length &&
+        (!st.closeOrderIds || st.closeOrderIds.every(id => remaining.includes(Number(id))))) return [st];
+    const copy = { ...st, orderIds: remaining };
+    if (copy.orderId && !remaining.includes(Number(copy.orderId))) copy.orderId = null;
+    if (copy.closeOrderIds) copy.closeOrderIds = copy.closeOrderIds.filter(id => remaining.includes(Number(id)));
+    if (copy.type === 'np_drop') copy.subtitle = npSubtitle(remaining);
+    return [copy];
+  });
+  if (filtered.length === steps.length && filtered.every((st, i) => st === steps[i])) return steps;
+  // Перенумеровываем копии, чтобы не менять исходный маршрут другого водителя.
+  const updated = filtered.map(st => ({ ...st }));
+  relabelRouteSteps(updated);
+  return updated;
+}
+
+function npSubtitle(ids) {
+  return 'Сдать: ' + ids.map(id => state.orders.find(o => Number(o.id) === id))
+    .filter(Boolean).map(o => `${o.np_size === 'large' ? '🛋️' : '📦'} ${o.note || 'посылка'}`).join(', ');
+}
+
+function visitedFor(steps, orderId, warehouseId) {
+  return steps.some(s => s.type === 'warehouse' && s.done &&
+    Number(s.warehouseId) === Number(warehouseId) && stepOrderIds(s).includes(Number(orderId)));
 }
 
 /** Ключ шага, по которому понимаем, что это та же точка после пересчёта. */
@@ -63,7 +90,7 @@ function stepKey(st) {
 /** Закреплённые вручную точки: ключ и место в маршруте. */
 function getRoutePins() {
   return state.builtRouteSteps
-    .filter(s => s.pinned && s.type !== 'finish')
+    .filter(s => s.pinned && !s.done && s.type !== 'finish')
     .map(s => ({ key: stepKey(s), pos: Number(s.pinPos) || 1 }));
 }
 
@@ -100,14 +127,15 @@ function applyPins(steps, pins) {
 /** Проверяет, что точка доставки не стоит раньше склада, с которого нужно забрать товар. */
 function checkPinnedDependencies(steps) {
   const warnings = [];
-  const seenWh = new Set();
+  const previous = [];
   steps.forEach(st => {
-    if (st.type === 'warehouse') seenWh.add(Number(st.warehouseId));
+    if (st.type === 'warehouse') previous.push(st);
     if (st.type === 'client' && st.orderId) {
       const order = state.orders.find(o => Number(o.id) === Number(st.orderId));
       const missing = (order?.warehouse_ids || [])
         .map(Number)
-        .filter(id => state.warehouses.some(w => Number(w.id) === id) && !seenWh.has(id));
+        .filter(id => state.warehouses.some(w => Number(w.id) === id) &&
+          !previous.some(s => Number(s.warehouseId) === id && stepOrderIds(s).includes(Number(order.id))));
       if (missing.length) {
         warnings.push(`Точка «${st.rawAddress || ''}» стоит раньше склада, с которого нужно забрать товар`);
       }
@@ -124,17 +152,12 @@ function liveRouteSteps(driver) {
   if (!hasTodayRoute(driver)) return [];
   const steps = driver.route_data.steps;
   if (!state.ordersLoaded) return steps;
-  const active = activeOrderIdSet();
-  return steps.filter(st => isStepAlive(st, active));
+  return trimSteps(steps);
 }
 
 function buildRoutePayload() {
   if (!state.builtRouteSteps.length) return null;
-  let steps = state.builtRouteSteps;
-  if (state.ordersLoaded) {
-    const active = activeOrderIdSet();
-    steps = steps.filter(st => isStepAlive(st, active));
-  }
+  const steps = state.ordersLoaded ? trimSteps(state.builtRouteSteps) : state.builtRouteSteps;
   return {
     date: getToday(),
     start: state.activeRouteStart,
@@ -161,10 +184,12 @@ export async function syncRouteToCloud() {
   const existing = state.driverLocations.find(d => Number(d.driver_id) === me);
 
   if (existing) {
-    await sbRest(`driver_locations?driver_id=eq.${me}`, {
+    const updated = await sbRest(`driver_locations?driver_id=eq.${me}&select=driver_id`, {
       method: 'PATCH',
+      headers: { Prefer: 'return=representation' },
       body: JSON.stringify({ route_data: payload })
     });
+    if (!updated?.length) throw new Error('Маршрут не сохранён. Обнови данные водителя.');
     existing.route_data = payload;
   } else if (payload) {
     const row = {
@@ -228,13 +253,15 @@ export function hydrateSharedRouteFromDrivers() {
   const rd = source.route_data;
   const steps = liveRouteSteps(source);
   const key = JSON.stringify([
-    source.driver_id, rd.date,
-    steps.map(s => [s.type, s.lat, s.lng, Boolean(s.done), s.orderId ?? null, Boolean(s.pinned), s.pinPos ?? null, s.arrivedAt ?? null])
+    source.driver_id, rd.date, rd.startedAt,
+    steps.map(s => [s.type, s.lat, s.lng, Boolean(s.done), s.orderId ?? null, s.orderIds, s.closeOrderIds,
+      s.subtitle, Boolean(s.pinned), s.pinPos ?? null, s.arrivedAt ?? null])
   ]);
   if (key === state.lastRouteKey) return; // ничего не изменилось — не перерисовываем карту
 
   state.lastRouteKey = key;
   state.builtRouteSteps = steps.map(s => ({ ...s }));
+  if (state.ordersLoaded) relabelRouteSteps();
   state.activeRouteStart = rd.start || CONFIG.DEFAULT_START;
   state.activeRouteStats = rd.stats || '';
   state.activeRouteDate = rd.date;
@@ -247,18 +274,24 @@ export function hydrateSharedRouteFromDrivers() {
 
 /** Удаляет из маршрута шаги, чьи заказы больше не существуют. Возвращает true, если что-то удалено. */
 export function pruneRouteToOrders() {
-  if (!isOwnRoute()) return false;
-  const active = activeOrderIdSet();
-  const before = state.builtRouteSteps.length;
-  state.builtRouteSteps = state.builtRouteSteps.filter(st => isStepAlive(st, active));
-  return state.builtRouteSteps.length !== before;
+  if (!isOwnRoute()) {
+    // Просмотр чужого маршрута обновляем только локально.
+    if (state.routeOwnerId != null && state.builtRouteSteps.length) hydrateSharedRouteFromDrivers();
+    return false;
+  }
+  const after = trimSteps(state.builtRouteSteps);
+  if (after === state.builtRouteSteps) return false;
+  state.builtRouteSteps = after;
+  return true;
 }
 
 /** Сохраняет изменённый свой маршрут и обновляет экран и карту. */
 export async function commitRouteChange({ fit = false } = {}) {
   await syncRouteToCloud();
   renderRouteUI();
-  if (state.activeRouteStart && state.builtRouteSteps.length) {
+  if (!state.builtRouteSteps.length) {
+    clearMapOverlaysCallback?.();
+  } else if (state.activeRouteStart) {
     mapRedrawCallback?.(state.activeRouteStart, state.builtRouteSteps, fit);
   }
 }
@@ -345,11 +378,11 @@ function getSelectedEndPoint() {
 }
 
 /** Пересчитывает подписи и номера точек по текущему порядку шагов. */
-function relabelRouteSteps() {
-  const steps = state.builtRouteSteps;
+function relabelRouteSteps(steps = state.builtRouteSteps) {
   const numByOrder = new Map();
 
   steps.forEach((st, idx) => {
+    if (st.pinned) st.pinPos = idx + 1;
     if (st.type === 'client' && st.orderId) {
       const num = idx + 1;
       numByOrder.set(Number(st.orderId), num);
@@ -359,11 +392,8 @@ function relabelRouteSteps() {
 
   steps.forEach(st => {
     if (st.type === 'warehouse' && st.warehouseId) {
-      const whId = Number(st.warehouseId);
-      const linked = state.orders.filter(o =>
-        (o.status !== 'delivered' || isPickupOnlyTask(o)) && !isPostponed(o) &&
-        (o.warehouse_ids || []).map(Number).includes(whId)
-      );
+      const ids = stepOrderIds(st);
+      const linked = state.orders.filter(o => ids.includes(Number(o.id)) && !isPostponed(o));
       const labels = linked.map(o => {
         if (isPickupOnlyTask(o)) {
           const mgr = getManagerDisplayName(o.manager_id);
@@ -548,8 +578,15 @@ function planStepOrder(nodes, startPos, endPoint, pins) {
   return improveOrder(withPins, startPos, endPoint);
 }
 
-/** Задачи, которые закрывает шаг при отметке «Выполнено»: одна (orderId) или несколько (отправка НП). */
+// Клиента закрывает доставка, посылку — отделение НП. Для обычного
+// забора проверяем все склады в момент отметки, даже при смене порядка.
 function stepCloseIds(st) {
+  if (st.type === 'warehouse') {
+    const ids = stepOrderIds(st);
+    return state.orders.filter(o => ids.includes(Number(o.id)) && isPickupOnlyTask(o) &&
+      !o.np_send && !isPostponed(o) && (o.warehouse_ids || []).map(Number).includes(Number(st.warehouseId)))
+      .map(o => Number(o.id));
+  }
   if (Array.isArray(st.closeOrderIds)) return st.closeOrderIds.map(Number).filter(Number.isFinite);
   return st.orderId ? [Number(st.orderId)] : [];
 }
@@ -562,22 +599,29 @@ function stepCloseIds(st) {
 function getKeptDoneSteps() {
   if (!isOwnRoute() || state.activeRouteDate !== getToday()) return [];
   const byId = new Map(state.orders.map(o => [Number(o.id), o]));
-  const active = activeOrderIdSet();
-  return state.builtRouteSteps
+  const steps = state.ordersLoaded ? trimSteps(state.builtRouteSteps) : state.builtRouteSteps;
+  return steps
     .filter(st => {
       if (!st.done || st.type === 'finish') return false;
-      if (state.ordersLoaded && !isStepAlive(st, active)) return false;
+      if (st.type === 'warehouse') return true; // частичный забор тоже сохраняем
       return stepCloseIds(st).every(id => !byId.has(id) || byId.get(id).status === 'delivered');
     })
     .map(st => ({ ...st }));
 }
 
-/** Сколько активных задач ещё не попало в показанный маршрут (для подсказки «Обновить маршрут»). */
+function taskIncluded(o, steps) {
+  const linked = steps.filter(st => stepOrderIds(st).includes(Number(o.id)));
+  const warehouses = new Set(linked.filter(s => s.type === 'warehouse').map(s => Number(s.warehouseId)));
+  if (!(o.warehouse_ids || []).every(id => warehouses.has(Number(id)))) return false;
+  if (!isPickupOnlyTask(o)) return linked.some(s => s.type === 'client');
+  return o.np_send ? linked.some(s => s.type === 'np_drop') : warehouses.size > 0;
+}
+
+/** Сколько активных задач ещё не попало целиком в показанный маршрут. */
 export function countTasksOutsideRoute() {
   if (!isOwnRoute()) return 0;
-  const inRoute = new Set();
-  state.builtRouteSteps.forEach(st => stepOrderIds(st).forEach(id => inRoute.add(id)));
-  return state.orders.filter(o => o.status !== 'delivered' && !isPostponed(o) && !inRoute.has(Number(o.id))).length;
+  return state.orders.filter(o => o.status !== 'delivered' && !isPostponed(o) &&
+    !taskIncluded(o, state.builtRouteSteps)).length;
 }
 
 /**
@@ -585,22 +629,22 @@ export function countTasksOutsideRoute() {
  * auto = true — вызов после добавления задачи: без лишних сообщений и без перемещения карты.
  */
 export async function buildOptimalRoute({ auto = false } = {}) {
+  if (state.routeBusy) {
+    if (!auto) showToast('Дождись сохранения маршрута');
+    return { ok: false };
+  }
   if (!canManageRoute()) {
     if (!auto) alert('Строить маршрут может водитель или администратор.');
-    return;
+    return { ok: false };
   }
   const activeTasks = state.orders.filter(o => o.status !== 'delivered' && !isPostponed(o));
   if (activeTasks.length === 0) {
     if (!auto) alert('Нет активных задач на сегодня.');
-    return;
+    return { ok: false };
   }
 
   const pins = getRoutePins();
   const keptDone = getKeptDoneSteps();
-  // Склады, где товар уже забран: второй раз на них не едем.
-  const visitedWhIds = new Set(
-    keptDone.filter(s => s.type === 'warehouse').map(s => Number(s.warehouseId))
-  );
 
   const btn = document.getElementById('build-btn');
   const btnLabel = btn?.textContent;
@@ -623,50 +667,35 @@ export async function buildOptimalRoute({ auto = false } = {}) {
     // Склады, которых уже нет в базе, не учитываем (иначе заказы «зависают» и молча пропадают).
     const knownWh = new Map(state.warehouses.map(w => [Number(w.id), w]));
     const usableWhIds = (o) => (o.warehouse_ids || []).map(Number).filter(id => knownWh.has(id));
+    const pendingWhIds = o => usableWhIds(o).filter(id => !visitedFor(keptDone, o.id, id));
     const missingWhCount = activeTasks.filter(
       o => (o.warehouse_ids || []).some(id => !knownWh.has(Number(id)))
     ).length;
 
-    const requiredWhIds = new Set();
-    activeTasks.forEach(o => usableWhIds(o).forEach(id => requiredWhIds.add(id)));
-
+    const tasksByWarehouse = new Map();
     const skipped = [];
     const pendingOrders = [];
-    const pickupTasksByWh = new Map();
-
     activeTasks.forEach((o, i) => {
       if (isPickupOnlyTask(o)) {
-        const whIds = usableWhIds(o);
-        if (whIds.length === 0) { skipped.push(o); return; }
-        whIds.forEach(id => {
-          if (!pickupTasksByWh.has(id)) pickupTasksByWh.set(id, []);
-          pickupTasksByWh.get(id).push(o);
-        });
+        if (!usableWhIds(o).length) { skipped.push(o); return; }
       } else if (!isValidLatLng(o.lat, o.lng)) {
         skipped.push(o);
       } else {
         pendingOrders.push({ ...o, orderNum: i + 1 });
       }
+      pendingWhIds(o).forEach(id => {
+        if (!tasksByWarehouse.has(id)) tasksByWarehouse.set(id, []);
+        tasksByWarehouse.get(id).push(o);
+      });
     });
 
-    // Узлы для расчёта: один склад = одна точка, один клиент = одна точка.
     const nodes = [];
-
-    [...requiredWhIds].forEach(id => {
-      if (visitedWhIds.has(id)) return; // уже пройден — стоит среди выполненных точек
+    tasksByWarehouse.forEach((linkedTasks, id) => {
       const wh = knownWh.get(id);
-      const linkedPickupTasks = pickupTasksByWh.get(id) || [];
-      const linkedTasks = activeTasks.filter(o => usableWhIds(o).includes(id));
-      // Забор для отправки НП закрывается не на складе, а в отделении Новой почты.
-      const singlePickupOrderId = (linkedPickupTasks.length === 1 && linkedTasks.length === 1 &&
-        linkedPickupTasks[0].np_send !== true)
-        ? linkedPickupTasks[0].id
-        : null;
-
       nodes.push({
         type: 'warehouse',
         warehouseId: id,
-        orderId: singlePickupOrderId,
+        orderId: null,
         orderIds: linkedTasks.map(o => Number(o.id)),
         title: wh.is_np ? `Забрать на Новой почте: ${wh.name}` : `Забрать товар: ${wh.name}`,
         isNp: wh.is_np === true,
@@ -695,17 +724,14 @@ export async function buildOptimalRoute({ auto = false } = {}) {
         lat: ord.lat,
         lng: ord.lng,
         done: false,
-        // Товар с уже пройденных складов в машине — клиента можно ставить в любое место.
-        requiredWhIds: usableWhIds(ord).filter(id => !visitedWhIds.has(id))
+        requiredWhIds: pendingWhIds(ord)
       });
     });
 
     // Закрепления считались по всему маршруту; выполненные точки стоят в начале,
     // поэтому места остальных точек сдвигаем на их количество.
     const shift = keptDone.length;
-    const doneKeys = new Set(keptDone.map(stepKey));
     const planPins = pins
-      .filter(p => !doneKeys.has(p.key))
       .map(p => ({ ...p, pos: Math.max(1, p.pos - shift) }));
 
     // Отправка Новой почтой: забранный товар везём в отделение НП, выбранное по пути.
@@ -720,16 +746,14 @@ export async function buildOptimalRoute({ auto = false } = {}) {
     } else if (npTasks.length) {
       const npIds = npTasks.map(o => Number(o.id));
       const needWh = new Set();
-      npTasks.forEach(o => usableWhIds(o).forEach(id => { if (!visitedWhIds.has(id)) needWh.add(id); }));
+      npTasks.forEach(o => pendingWhIds(o).forEach(id => needWh.add(id)));
       npTemplate = {
         type: 'np_drop',
         orderId: null,
         orderIds: npIds,
         closeOrderIds: npIds, // при отметке «Выполнено» эти задачи закрываются
         isNp: true,
-        subtitle: 'Сдать: ' + npTasks
-          .map(o => `${o.np_size === 'large' ? '🛋️' : '📦'} ${o.note || 'посылка'}`)
-          .join(', '),
+        subtitle: npSubtitle(npIds),
         managerName: '',
         done: false,
         requiredWhIds: [...needWh]
@@ -795,9 +819,11 @@ export async function buildOptimalRoute({ auto = false } = {}) {
       });
     }
 
-    // Если водитель уже на месте следующей точки, отметка приезда не должна потеряться при перестроении.
+    // Переносим время старта и прибытия только при обновлении своего маршрута за сегодня.
+    const today = getToday();
+    const continuing = isOwnRoute() && state.activeRouteDate === today;
     const arrivedByKey = new Map(
-      state.builtRouteSteps
+      (continuing ? state.builtRouteSteps : [])
         .filter(s => !s.done && s.arrivedAt)
         .map(s => [stepPlaceKey(s), s.arrivedAt])
     );
@@ -810,17 +836,27 @@ export async function buildOptimalRoute({ auto = false } = {}) {
       const [here] = steps.splice(hereIdx, 1);
       steps.splice(keptDone.length, 0, here);
     }
-    // Отсчёт для первой точки — с момента построения маршрута; при обновлении идущего маршрута не сбрасываем.
-    if (!keptDone.length || !state.routeStartedAt) state.routeStartedAt = Date.now();
+    const previous = {
+      builtRouteSteps: state.builtRouteSteps, activeRouteStart: state.activeRouteStart,
+      activeRouteDate: state.activeRouteDate, routeOwnerId: state.routeOwnerId,
+      lastRouteKey: state.lastRouteKey, routeStartedAt: state.routeStartedAt
+    };
+    // До первой выполненной точки водитель уже может быть в пути.
+    if (!continuing || !state.routeStartedAt) state.routeStartedAt = Date.now();
 
     state.builtRouteSteps = steps;
     relabelRouteSteps();
     state.activeRouteStart = startPos;
-    state.activeRouteDate = getToday();
+    state.activeRouteDate = today;
     state.routeOwnerId = myId();
     state.lastRouteKey = null;
 
-    await syncRouteToCloud();
+    try {
+      await syncRouteToCloud();
+    } catch (err) {
+      Object.assign(state, previous);
+      throw err;
+    }
     await mapRedrawCallback?.(startPos, steps, !auto);
     renderRouteUI();
     haptic('success');
@@ -831,8 +867,10 @@ export async function buildOptimalRoute({ auto = false } = {}) {
     if (skipped.length) warnings.push(`${skipped.length} задач(и) не попали в маршрут (нет координат или склада)`);
     warnings.push(...checkPinnedDependencies(steps));
     if (warnings.length) alert('⚠️ ' + warnings.join('\n⚠️ '));
+    return { ok: true, includedIds: activeTasks.filter(o => taskIncluded(o, steps)).map(o => Number(o.id)) };
   } catch (err) {
     alert('Ошибка построения маршрута: ' + err.message);
+    return { ok: false };
   } finally {
     state.routeBusy = false;
     if (btn) {
@@ -842,18 +880,10 @@ export async function buildOptimalRoute({ auto = false } = {}) {
   }
 }
 
-/** Заказы, которые нужно забрать на складе whId. Уже выданные доставки не учитываем, заборы на завтра учитываем. */
-function orderIdsForWarehouse(whId) {
-  const id = Number(whId);
-  return state.orders
-    .filter(o => (o.status !== 'delivered' || isPickupOnlyTask(o)) && !isPostponed(o) && (o.warehouse_ids || []).map(Number).includes(id))
-    .map(o => Number(o.id));
-}
-
-/** Заказы, связанные с шагом маршрута. */
+/** Визит и уведомление относятся только к заказам конкретного заезда. */
 function orderIdsForStep(st) {
-  if (st.type === 'warehouse') return orderIdsForWarehouse(st.warehouseId);
-  return stepOrderIds(st);
+  const active = activeOrderIdSet();
+  return stepOrderIds(st).filter(id => active.has(id));
 }
 
 /** Время в пути с учётом пробок (Google Routes API). Бросает ошибку, если недоступно. */
@@ -1134,25 +1164,71 @@ async function notifyPointDone(idx) {
   });
 }
 
-export async function toggleStepDone(idx) {
+// Обе кнопки меняют один маршрут. Блокировка действует до конца записи,
+// а повторный тап на том же месте отсеиваем и после быстрой перерисовки.
+function setCompletionBusy(busy) {
+  state.routeBusy = busy;
+  document.querySelectorAll('[data-act="toggleStep"], [data-act="toggleOrder"]')
+    .forEach(button => { button.disabled = busy; });
+}
+
+export function beginCompletion(event) {
+  if (state.routeBusy) {
+    showToast('Дождись сохранения маршрута');
+    return false;
+  }
+  if (event?.detail > 0) {
+    const { timeStamp, clientX, clientY } = event;
+    const last = state.lastCompletionTap;
+    if (last && timeStamp >= last.timeStamp && timeStamp - last.timeStamp < 350 &&
+        Math.hypot(clientX - last.clientX, clientY - last.clientY) < 24) return false;
+    state.lastCompletionTap = { timeStamp, clientX, clientY };
+  }
+  setCompletionBusy(true);
+  return true;
+}
+
+export function endCompletion() {
+  setCompletionBusy(false);
+}
+
+export async function toggleStepDone(idx, event) {
   const st = state.builtRouteSteps[idx];
   if (!st || !isOwnRoute() || !canManageRoute()) return;
 
   const next = !st.done;
-  state.routeBusy = true;
+  if (!beginCompletion(event)) return;
   try {
-    const closeIds = stepCloseIds(st);
+    const active = activeOrderIdSet();
+    if (!state.ordersLoaded && stepOrderIds(st).length) throw new Error('Дождись загрузки задач.');
+    if (next && st.type === 'np_drop') {
+      const pending = state.orders.some(o => active.has(Number(o.id)) && stepOrderIds(st).includes(Number(o.id)) &&
+        (o.warehouse_ids || []).some(wh => !visitedFor(state.builtRouteSteps, o.id, wh)));
+      if (pending) throw new Error('Сначала отметь забор всех посылок на складах.');
+    }
+    const closeIds = stepCloseIds(st).filter(id => {
+      if (!active.has(id)) return false;
+      if (st.type !== 'warehouse') return true;
+      const order = state.orders.find(o => Number(o.id) === id);
+      if (!next) return order.status === 'delivered';
+      return order.status !== 'delivered' && order.warehouse_ids.every(wh =>
+        Number(wh) === Number(st.warehouseId) || visitedFor(state.builtRouteSteps, id, wh));
+    });
     if (closeIds.length) {
-      await sbRest(`orders?id=in.(${closeIds.join(',')})`, {
+      const patch = {
+        status: next ? 'delivered' : 'new',
+        delivered_at: next ? new Date().toISOString() : null
+      };
+      // Фильтр в БД защищает и от переноса с другого устройства до обновления списка.
+      const filter = `archived_at=is.null&or=(postponed_until.is.null,postponed_until.lte.${getToday()})`;
+      const updated = await sbRest(`orders?id=in.(${closeIds.join(',')})&${filter}&select=id`, {
         method: 'PATCH',
-        body: JSON.stringify({
-          status: next ? 'delivered' : 'new',
-          delivered_at: next ? new Date().toISOString() : null
-        })
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify(patch)
       });
-      state.orders
-        .filter(o => closeIds.includes(Number(o.id)))
-        .forEach(o => { o.status = next ? 'delivered' : 'new'; });
+      const saved = new Set((updated || []).map(o => Number(o.id)));
+      state.orders.filter(o => saved.has(Number(o.id))).forEach(o => Object.assign(o, patch));
+      if (closeIds.some(id => !saved.has(id))) throw new Error('Состав задач изменился. Обнови маршрут.');
       ordersChangedCallback?.(); // список задач сразу показывает новую отметку
     }
     st.done = next;
@@ -1167,12 +1243,13 @@ export async function toggleStepDone(idx) {
     await syncRouteToCloud();
     haptic('light');
     if (next && st.type !== 'finish') notifyPointDone(idx).catch(e => console.warn('notify:', e));
+    if (next && st.type === 'warehouse' && typeof window.cargoPickup === 'function') window.cargoPickup(st);
     if (next) window.onDriverActionLocation?.('шаг выполнен', { lat: st.lat, lng: st.lng });
     if (next) sendReportIfRouteDone().catch(e => console.warn('Итоги маршрута:', e));
   } catch (err) {
     alert('Не удалось сохранить отметку: ' + err.message);
   } finally {
-    state.routeBusy = false;
+    endCompletion();
   }
   renderRouteUI();
   if (state.activeRouteStart) mapRedrawCallback?.(state.activeRouteStart, state.builtRouteSteps, false);
@@ -1194,7 +1271,8 @@ export async function syncStepsWithOrder(orderId, delivered) {
     if (!ids.includes(id)) continue;
     inRoute = true;
     // Шаг с несколькими задачами выполнен, только когда закрыты все.
-    const allDone = ids.every(x => state.orders.find(o => Number(o.id) === x)?.status === 'delivered');
+    const allDone = (st.type !== 'warehouse' || ids.length === stepOrderIds(st).length) &&
+      ids.every(x => state.orders.find(o => Number(o.id) === x)?.status === 'delivered');
     const next = delivered ? allDone : false;
     if (Boolean(st.done) === next) continue;
     st.done = next;
@@ -1370,7 +1448,9 @@ export function orderEtaMap() {
     const fc = forecastRoute(steps, start);
     steps.forEach((st, i) => {
       if (!fc[i]) return;
-      stepCloseIds(st).forEach(id => { if (!map.has(id)) map.set(id, fc[i]); });
+      stepCloseIds(st).forEach(id => {
+        if (!map.has(id) || (st.type === 'warehouse' && !st.done)) map.set(id, fc[i]);
+      });
     });
   };
   if (state.builtRouteSteps.length && state.activeRouteDate === getToday()) {
